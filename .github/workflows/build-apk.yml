@@ -23,12 +23,14 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install Buildozer & Patch build-tools bug
+      - name: Install Buildozer & Dependencies
         run: |
           sudo apt update
           sudo apt install -y git zip unzip python3-pip \
-            autoconf libtool pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev cmake libffi-dev libssl-dev lld gettext
+            autoconf automake autopoint gettext libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev cmake \
+            libffi-dev libssl-dev lld patchelf gfortran libopenblas-dev
+          which autopoint
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
