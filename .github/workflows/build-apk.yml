@@ -29,6 +29,13 @@ jobs:
       - name: Clean buildozer cache
         run: rm -rf .buildozer
 
+      - name: Accept Android SDK licenses
+        run: |
+          export ANDROID_SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          mkdir -p $ANDROID_SDK_ROOT/licenses
+          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > $ANDROID_SDK_ROOT/licenses/android-sdk-license
+          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > $ANDROID_SDK_ROOT/licenses/android-sdk-preview-license
+
       - name: Build APK
         run: buildozer -v android debug
 
