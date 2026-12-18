@@ -37,8 +37,7 @@ jobs:
           import buildozer.targets.android as android, pathlib
           p = pathlib.Path(android.__file__)
           code = p.read_text()
-          # إجبار buildozer على استخدام build-tools مستقرة وتجاوز النسخ التجريبية (rc)
-          code = code.replace("build-tools;", "build-tools;34.0.0\" # ")
+          code = code.replace("f\"build-tools;{latest_v_build_tools}\"", "\"build-tools;34.0.0\"")
           p.write_text(code)
           '
 
