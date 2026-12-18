@@ -29,12 +29,17 @@ jobs:
       - name: Clean buildozer cache
         run: rm -rf .buildozer
 
-      - name: Accept Android SDK licenses
+      - name: Fix Android SDK directory structure
         run: |
-          export ANDROID_SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
-          mkdir -p $ANDROID_SDK_ROOT/licenses
-          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > $ANDROID_SDK_ROOT/licenses/android-sdk-license
-          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > $ANDROID_SDK_ROOT/licenses/android-sdk-preview-license
+          SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          if [ -d "$SDK_ROOT/tools" ] && [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+            mv "$SDK_ROOT/tools"/* "$SDK_ROOT/cmdline-tools/latest/" 2>/dev/null || true
+            rmdir "$SDK_ROOT/tools" 2>/dev/null || true
+          fi
+          # 确保 sdkmanager 可执行
+          chmod +x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" 2>/dev/null || true
+          ls -la "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" 2>/dev/null || echo "sdkmanager not found yet"
 
       - name: Build APK
         run: buildozer -v android debug
