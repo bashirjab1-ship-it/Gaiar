@@ -23,43 +23,28 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install Buildozer dependencies
+      - name: Install Buildozer & Patch build-tools bug
         run: |
           sudo apt update
           sudo apt install -y git zip unzip python3-pip \
             autoconf libtool pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev cmake libffi-dev libssl-dev
+            libncursesw5-dev cmake libffi-dev libssl-dev lld
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
-      - name: Clean buildozer cache
-        run: rm -rf .buildozer
-
-      - name: Manually install Android cmdline-tools and fix SDK structure
-        run: |
-          SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
-          mkdir -p $SDK_ROOT
-
-          cd $SDK_ROOT
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          unzip -q commandlinetools-linux-11076708_latest.zip
-          rm commandlinetools-linux-11076708_latest.zip
-
-          mkdir -p $SDK_ROOT/cmdline-tools/latest
-          mv $SDK_ROOT/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
-          chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
-
-          mkdir -p $SDK_ROOT/tools
-          ln -sf $SDK_ROOT/cmdline-tools/latest/bin $SDK_ROOT/tools/bin
-          ln -sf $SDK_ROOT/cmdline-tools/latest/lib $SDK_ROOT/tools/lib
-
-          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses 2>/dev/null || true
-
-          # ✅ تثبيت build-tools المستقر مسبقًا
-          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;30.0.3" "platforms;android-33" 2>/dev/null || true
+          # إصلاح مشكلة اختيار buildozer للإصدار التجريبي 38.0.0rc2 تلقائياً
+          python3 -c '
+          import buildozer.targets.android as android, pathlib
+          p = pathlib.Path(android.__file__)
+          code = p.read_text()
+          # إجبار buildozer على استخدام build-tools مستقرة وتجاوز النسخ التجريبية (rc)
+          code = code.replace("build-tools;", "build-tools;34.0.0\" # ")
+          p.write_text(code)
+          '
 
       - name: Build APK
-        run: buildozer -v android debug
+        run: |
+          yes | buildozer -v android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
