@@ -45,16 +45,21 @@ jobs:
           unzip -q commandlinetools-linux-11076708_latest.zip
           rm commandlinetools-linux-11076708_latest.zip
 
-          mkdir -p $SDK_ROOT/tools/bin
-          cp -r $SDK_ROOT/cmdline-tools/bin/* $SDK_ROOT/tools/bin/
-          cp -r $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/tools/
-          chmod +x $SDK_ROOT/tools/bin/sdkmanager
-
+          # ✅ الحل الأساسي: نقل cmdline-tools إلى المسار الذي يتوقعه sdkmanager
           mkdir -p $SDK_ROOT/cmdline-tools/latest
-          mv $SDK_ROOT/cmdline-tools/bin $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
+          mv $SDK_ROOT/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
+          chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
 
-          yes | $SDK_ROOT/tools/bin/sdkmanager --licenses 2>/dev/null || true
-          $SDK_ROOT/tools/bin/sdkmanager --version
+          # إنشاء رابط رمزي متوافق مع المسار القديم الذي يبحث فيه Buildozer
+          mkdir -p $SDK_ROOT/tools
+          ln -sf $SDK_ROOT/cmdline-tools/latest/bin $SDK_ROOT/tools/bin
+          ln -sf $SDK_ROOT/cmdline-tools/latest/lib $SDK_ROOT/tools/lib
+
+          # قبول التراخيص (مع تحديد sdk_root صراحةً)
+          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses 2>/dev/null || true
+
+          # التحقق
+          $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT --version
 
       - name: Build APK
         run: buildozer -v android debug
