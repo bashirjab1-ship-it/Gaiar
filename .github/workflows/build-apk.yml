@@ -28,35 +28,28 @@ jobs:
           sudo apt update
           sudo apt install -y git zip unzip python3-pip \
             autoconf libtool pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev cmake libffi-dev libssl-dev
+            libncursesw5-dev cmake libffi-dev libssl-dev lld
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
-      - name: Clean buildozer cache
-        run: rm -rf .buildozer
-
-      - name: Manually install Android cmdline-tools and fix SDK structure
+      - name: Prepare Android SDK & Build Tools
         run: |
           SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
-          mkdir -p $SDK_ROOT
-
-          cd $SDK_ROOT
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          mkdir -p $SDK_ROOT/cmdline-tools
+          cd $SDK_ROOT/cmdline-tools
+          wget -q https://google.com
           unzip -q commandlinetools-linux-11076708_latest.zip
+          mv cmdline-tools latest
           rm commandlinetools-linux-11076708_latest.zip
 
-          mkdir -p $SDK_ROOT/cmdline-tools/latest
-          mv $SDK_ROOT/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
-          chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
+          # إنشاء هيكل tools الذي يبحث عنه buildozer
+          mkdir -p $SDK_ROOT/tools/bin
+          cp -r $SDK_ROOT/cmdline-tools/latest/bin/* $SDK_ROOT/tools/bin/
+          cp -r $SDK_ROOT/cmdline-tools/latest/lib $SDK_ROOT/tools/
 
-          mkdir -p $SDK_ROOT/tools
-          ln -sf $SDK_ROOT/cmdline-tools/latest/bin $SDK_ROOT/tools/bin
-          ln -sf $SDK_ROOT/cmdline-tools/latest/lib $SDK_ROOT/tools/lib
-
-          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses 2>/dev/null || true
-
-          # ✅ تثبيت build-tools المستقر مسبقًا
-          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;30.0.3" "platforms;android-33" 2>/dev/null || true
+          # قبول التراخيص وتثبيت build-tools مستقرة إجبارياً
+          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses
+          $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;34.0.0"
 
       - name: Build APK
         run: buildozer -v android debug
