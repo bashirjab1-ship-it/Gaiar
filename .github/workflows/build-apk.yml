@@ -12,6 +12,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -20,7 +26,7 @@ jobs:
       - name: Install Buildozer dependencies
         run: |
           sudo apt update
-          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip \
+          sudo apt install -y git zip unzip python3-pip \
             autoconf libtool pkg-config zlib1g-dev libncurses5-dev \
             libncursesw5-dev cmake libffi-dev libssl-dev
           pip install --upgrade pip
@@ -34,26 +40,20 @@ jobs:
           SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
           mkdir -p $SDK_ROOT
 
-          # 下载官方命令行工具
           cd $SDK_ROOT
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q commandlinetools-linux-11076708_latest.zip
           rm commandlinetools-linux-11076708_latest.zip
 
-          # 创建 Buildozer 期望的旧版目录结构：tools/bin/sdkmanager
           mkdir -p $SDK_ROOT/tools/bin
           cp -r $SDK_ROOT/cmdline-tools/bin/* $SDK_ROOT/tools/bin/
           cp -r $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/tools/
           chmod +x $SDK_ROOT/tools/bin/sdkmanager
 
-          # 同时创建新版结构，兼容后续工具
           mkdir -p $SDK_ROOT/cmdline-tools/latest
           mv $SDK_ROOT/cmdline-tools/bin $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
 
-          # 接受许可证
           yes | $SDK_ROOT/tools/bin/sdkmanager --licenses 2>/dev/null || true
-
-          # 验证
           $SDK_ROOT/tools/bin/sdkmanager --version
 
       - name: Build APK
