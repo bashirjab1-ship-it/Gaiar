@@ -29,17 +29,32 @@ jobs:
       - name: Clean buildozer cache
         run: rm -rf .buildozer
 
-      - name: Fix Android SDK directory structure
+      - name: Manually install Android cmdline-tools and fix SDK structure
         run: |
           SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
-          if [ -d "$SDK_ROOT/tools" ] && [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/tools"/* "$SDK_ROOT/cmdline-tools/latest/" 2>/dev/null || true
-            rmdir "$SDK_ROOT/tools" 2>/dev/null || true
-          fi
-          # 确保 sdkmanager 可执行
-          chmod +x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" 2>/dev/null || true
-          ls -la "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" 2>/dev/null || echo "sdkmanager not found yet"
+          mkdir -p $SDK_ROOT
+
+          # 下载官方命令行工具
+          cd $SDK_ROOT
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q commandlinetools-linux-11076708_latest.zip
+          rm commandlinetools-linux-11076708_latest.zip
+
+          # 创建 Buildozer 期望的旧版目录结构：tools/bin/sdkmanager
+          mkdir -p $SDK_ROOT/tools/bin
+          cp -r $SDK_ROOT/cmdline-tools/bin/* $SDK_ROOT/tools/bin/
+          cp -r $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/tools/
+          chmod +x $SDK_ROOT/tools/bin/sdkmanager
+
+          # 同时创建新版结构，兼容后续工具
+          mkdir -p $SDK_ROOT/cmdline-tools/latest
+          mv $SDK_ROOT/cmdline-tools/bin $SDK_ROOT/cmdline-tools/lib $SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
+
+          # 接受许可证
+          yes | $SDK_ROOT/tools/bin/sdkmanager --licenses 2>/dev/null || true
+
+          # 验证
+          $SDK_ROOT/tools/bin/sdkmanager --version
 
       - name: Build APK
         run: buildozer -v android debug
