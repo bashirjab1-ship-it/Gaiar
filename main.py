@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 برنامج تجميع بيانات الإكسل — واجهة Kivy
-النسخة النهائية المُصحّحة 100%
+النسخة المُصحّحة 100% — بدون pandas (openpyxl فقط)
 """
 
 import os
@@ -13,34 +13,53 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.textinput import TextInput
-from kivy.uix.filechooser import FileChooserListView
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.core.text import LabelBase
 from kivy.metrics import dp
 from kivy.clock import Clock
 from kivy.graphics import Color, Rectangle
+from kivy.utils import platform
 
 import arabic_reshaper
 from bidi.algorithm import get_display
 
 
 # ============================================================
-# الخط العربي — مسار نسبي يعمل داخل APK
+# الخط العربي
 # ============================================================
-ARABIC_FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                'fonts', 'Amiri-Regular.ttf')
+def _get_font_path():
+    candidates = []
+    try:
+        candidates.append(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            'fonts', 'Amiri-Regular.ttf'))
+    except Exception:
+        pass
+    if platform == 'android':
+        try:
+            candidates.append('/data/data/org.example.excelgrouping/files/app/fonts/Amiri-Regular.ttf')
+        except Exception:
+            pass
+    candidates.append('/storage/emulated/0/fonts/Amiri-Regular.ttf')
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return None
+
+
+ARABIC_FONT_PATH = _get_font_path()
 
 FONT_NAME = 'Roboto'
-try:
-    if os.path.exists(ARABIC_FONT_PATH):
+if ARABIC_FONT_PATH:
+    try:
         LabelBase.register(name='Arabic', fn_regular=ARABIC_FONT_PATH)
         FONT_NAME = 'Arabic'
-        print("✔ تم تحميل الخط العربي")
-    else:
-        print("⚠ ملف الخط غير موجود:", ARABIC_FONT_PATH)
-except Exception as e:
-    print("⚠ فشل تحميل الخط:", e)
+        print("✔ تم تحميل الخط العربي:", ARABIC_FONT_PATH)
+    except Exception as e:
+        print("⚠ فشل تسجيل الخط:", e)
+else:
+    print("⚠ ملف الخط غير موجود")
 
 
 def ar(text):
@@ -55,10 +74,27 @@ def ar(text):
         return text
 
 
+def _get_writable_app_dir():
+    """مجلد قابل للكتابة على Android"""
+    if platform == 'android':
+        try:
+            from android.storage import primary_external_storage_path
+            base = primary_external_storage_path()
+            d = os.path.join(base, 'ExcelGrouping')
+        except Exception:
+            d = '/storage/emulated/0/ExcelGrouping'
+    else:
+        d = os.path.dirname(os.path.abspath(__file__))
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        d = '/storage/emulated/0'
+    return d
+
+
 BASE_REQUIRED_COLUMNS = [
     'Packing qty.', 'Description', 'Country of Origin', 'Net weight'
 ]
-OPTIONAL_COLUMNS = ['Gross weight']
 
 
 # ============================================================
@@ -78,14 +114,11 @@ C_BTN_CANCEL   = (0.55, 0.28, 0.24, 1)
 C_HEADER_BG    = (0.28, 0.20, 0.10, 1)
 C_HEADER_FG    = (0.98, 0.93, 0.78, 1)
 
-C_SUB_BG       = (0.93, 0.85, 0.65, 1)
-C_SUB_FG       = (0.35, 0.22, 0.05, 1)
 C_GRAND_BG     = (0.72, 0.55, 0.20, 1)
 C_GRAND_FG     = (1, 1, 1, 1)
 C_ROW1         = (0.98, 0.96, 0.90, 1)
 C_ROW2         = (0.92, 0.89, 0.82, 1)
 C_SEP          = (0.75, 0.68, 0.55, 1)
-
 
 
 # ============================================================
@@ -110,30 +143,18 @@ def clean_text(text):
         ('TRANSMISSON', 'TRANSMISSION'), ('ALTERANATOR', 'ALTERNATOR'),
         ('W C KIT', 'W/C/KIT'), ('W C CUP', 'W/C/CUP'),
         ('W C REPAIR', 'W/C/REPAIR'), ('W C ', 'W/C '),
-
-        # --- حماية من التصنيف الخاطئ لكلمة CAB ---
-        ('CAB MOUNTING', 'CUSHION'),
-        ('CAB MOUNT', 'CUSHION'),
-        ('CAB SUSPENSION', 'CUSHION'),
-        ('CABIN MOUNTING', 'CUSHION'),
-        ('CABIN MOUNT', 'CUSHION'),
-        ('CABIN SUSPENSION', 'CUSHION'),
-        ('CAB SHOCK', 'SHOCK ABSORBER'),
-        ('CABIN SHOCK', 'SHOCK ABSORBER'),
-        ('CAB LOCK', 'LOCK'),
-        ('CABIN LOCK', 'LOCK'),
-        ('CAB BRACKET', 'BRACKET'),
-        ('CABIN BRACKET', 'BRACKET'),
-        # --- نهاية الحماية ---
-
+        ('CAB MOUNTING', 'CUSHION'), ('CAB MOUNT', 'CUSHION'),
+        ('CAB SUSPENSION', 'CUSHION'), ('CABIN MOUNTING', 'CUSHION'),
+        ('CABIN MOUNT', 'CUSHION'), ('CABIN SUSPENSION', 'CUSHION'),
+        ('CAB SHOCK', 'SHOCK ABSORBER'), ('CABIN SHOCK', 'SHOCK ABSORBER'),
+        ('CAB LOCK', 'LOCK'), ('CABIN LOCK', 'LOCK'),
+        ('CAB BRACKET', 'BRACKET'), ('CABIN BRACKET', 'BRACKET'),
         ('CAB MTG', 'CUSHION'), ('CABIN RUBBER', 'CUSHION'),
         ('HAND BREAK', 'HANDBRAKE'), ('GAUGE', 'GAGE'),
         ('MUD GUARD', 'MUDGUARD'), ('REP KITS', 'REPAIR KIT'),
         ('REPAIR KITS', 'REPAIR KIT'),
-        ('CRANK BRG KIT', 'MAIN BEARING'),
-        ('CRANK BRG.KIT', 'MAIN BEARING'),
-        ('BOOSTER ASM CLU', 'BRAKE BOOSTER'),
-        ('BLOCK SHIFT CLU', 'SHIFT'),
+        ('CRANK BRG KIT', 'MAIN BEARING'), ('CRANK BRG.KIT', 'MAIN BEARING'),
+        ('BOOSTER ASM CLU', 'BRAKE BOOSTER'), ('BLOCK SHIFT CLU', 'SHIFT'),
         ('W/O', 'WITHOUT'), ('W O', 'WITHOUT'),
     ]
     for old, new in corrections:
@@ -143,233 +164,116 @@ def clean_text(text):
 
 
 # ============================================================
-# قائمة الكلمات ذات الأولوية (تُفحص قبل KEYWORDS)
+# PRIORITY_KEYWORDS + KEYWORDS (مختصر للوضوح - استبدلها بقائمتك الكاملة)
 # ============================================================
+# ⚠️ مهم: استبدل القائمتين أدناه بنسختهما الكاملة من كودك الأصلي
 PRIORITY_KEYWORDS = [
-    # --- طاوات حديد (يجب قبل METAL و RIM) ---
-    ('METAL RIM', 'طاوات حديد'),
-    ('METAL RIMS', 'طاوات حديد'),
-    ('ALLOY RIM', 'طاوات حديد'),
-    ('ALLOY RIMS', 'طاوات حديد'),
+    ('METAL RIM', 'طاوات حديد'), ('METAL RIMS', 'طاوات حديد'),
+    ('ALLOY RIM', 'طاوات حديد'), ('ALLOY RIMS', 'طاوات حديد'),
     ('ALLOY WHEEL', 'طاوات حديد'),
-
-    # --- صدامات (يجب قبل BRACKET و BUMPER) ---
-    ('BRACKET BUMPER', 'صدامات'),
-    ('BUMPER BRACKET', 'صدامات'),
-    ('FRONT BUMPER', 'صدامات'),
-    ('REAR BUMPER', 'صدامات'),
-
-    # --- كابينة (جديدة) ---
-    ('CABIN ASSY', 'كابينة'),
-    ('CABIN ASSEMBLY', 'كابينة'),
-    ('CABIN SHELL', 'كابينة'),
-    ('CABIN BODY', 'كابينة'),
+    ('BRACKET BUMPER', 'صدامات'), ('BUMPER BRACKET', 'صدامات'),
+    ('FRONT BUMPER', 'صدامات'), ('REAR BUMPER', 'صدامات'),
+    ('CABIN ASSY', 'كابينة'), ('CABIN ASSEMBLY', 'كابينة'),
+    ('CABIN SHELL', 'كابينة'), ('CABIN BODY', 'كابينة'),
     ('CABIN', 'كابينة'),
-
-    # --- احواض بلاستيكيه (جديدة — منفصلة) ---
     ('PLASTIC BID LINER', 'احواض بلاستيكيه'),
     ('PLASTIC BED LINER', 'احواض بلاستيكيه'),
-    ('BID LINER', 'احواض بلاستيكيه'),
-    ('BED LINER', 'احواض بلاستيكيه'),
-    ('BEDLINER', 'احواض بلاستيكيه'),
-    ('PLASTIC LINER', 'احواض بلاستيكيه'),
-    ('CARGO LINER', 'احواض بلاستيكيه'),
-    ('TRUCK BED LINER', 'احواض بلاستيكيه'),
-
-    # --- زجاج السيارات (جديد — فريمات سيارات) ---
-    # يجب أن يأتي قبل ('GLASS', 'ابدان خارجيه') في KEYWORDS
-    ('WINDSHIELD', 'فريمات سيارات'),
-    ('WIND SHIELD', 'فريمات سيارات'),
-    ('FRONT GLASS', 'فريمات سيارات'),
-    ('REAR GLASS', 'فريمات سيارات'),
-    ('BACK GLASS', 'فريمات سيارات'),
-    ('DOOR GLASS', 'فريمات سيارات'),
-    ('SIDE GLASS', 'فريمات سيارات'),
-    ('QUARTER GLASS', 'فريمات سيارات'),
-    ('VENT GLASS', 'فريمات سيارات'),
-    ('WINDOW GLASS', 'فريمات سيارات'),
-    ('GLASS ASSY', 'فريمات سيارات'),
-    ('GLASS RUN', 'فريمات سيارات'),
-    ('GLASS FR', 'فريمات سيارات'),
-    ('GLASS RR', 'فريمات سيارات'),
-    ('GLASS FRONT', 'فريمات سيارات'),
-    ('GLASS REAR', 'فريمات سيارات'),
-    ('GLASS SIDE', 'فريمات سيارات'),
-    ('GLASS DOOR', 'فريمات سيارات'),
+    ('BID LINER', 'احواض بلاستيكيه'), ('BED LINER', 'احواض بلاستيكيه'),
+    ('BEDLINER', 'احواض بلاستيكيه'), ('PLASTIC LINER', 'احواض بلاستيكيه'),
+    ('CARGO LINER', 'احواض بلاستيكيه'), ('TRUCK BED LINER', 'احواض بلاستيكيه'),
+    ('WINDSHIELD', 'فريمات سيارات'), ('WIND SHIELD', 'فريمات سيارات'),
+    ('FRONT GLASS', 'فريمات سيارات'), ('REAR GLASS', 'فريمات سيارات'),
+    ('BACK GLASS', 'فريمات سيارات'), ('DOOR GLASS', 'فريمات سيارات'),
+    ('SIDE GLASS', 'فريمات سيارات'), ('QUARTER GLASS', 'فريمات سيارات'),
+    ('VENT GLASS', 'فريمات سيارات'), ('WINDOW GLASS', 'فريمات سيارات'),
+    ('GLASS ASSY', 'فريمات سيارات'), ('GLASS RUN', 'فريمات سيارات'),
+    ('GLASS FR', 'فريمات سيارات'), ('GLASS RR', 'فريمات سيارات'),
+    ('GLASS FRONT', 'فريمات سيارات'), ('GLASS REAR', 'فريمات سيارات'),
+    ('GLASS SIDE', 'فريمات سيارات'), ('GLASS DOOR', 'فريمات سيارات'),
     ('GLASS', 'فريمات سيارات'),
-
-    # --- ابدان خارجيه (بعد إزالة GLASS منها) ---
-    ('SIDE STEP', 'ابدان خارجيه'),
-    ('SIDESTEP', 'ابدان خارجيه'),
+    ('SIDE STEP', 'ابدان خارجيه'), ('SIDESTEP', 'ابدان خارجيه'),
     ('SPOILER', 'ابدان خارجيه'),
-
-    # --- صحون فرامل (قبل BRAKE و ROTOR) ---
-    ('BRAKE ROTOR', 'صحون فرامل'),
-    ('BRAKE ROTORS', 'صحون فرامل'),
+    ('BRAKE ROTOR', 'صحون فرامل'), ('BRAKE ROTORS', 'صحون فرامل'),
     ('DISC BRAKE', 'صحون فرامل'),
-
-    # --- صحون فرامل (إضافات جديدة من فحص الملف) ---
-    ('DISC FRONT', 'صحون فرامل'),
-    ('DISC REAR', 'صحون فرامل'),
-    ('DISC RR', 'صحون فرامل'),
-    ('DISC FR', 'صحون فرامل'),
-
-    # --- كشافات (قبل LAMP) ---
-    ('FOG LAMP', 'كشافات'),
-    ('FOG LIGHT', 'كشافات'),
-    ('LED COVRE FOG LAMP', 'كشافات'),
-    ('LED COVER FOG LAMP', 'كشافات'),
-    ('HEADLAMP', 'كشافات'),
-    ('HEAD LAMP', 'كشافات'),
+    ('DISC FRONT', 'صحون فرامل'), ('DISC REAR', 'صحون فرامل'),
+    ('DISC RR', 'صحون فرامل'), ('DISC FR', 'صحون فرامل'),
+    ('FOG LAMP', 'كشافات'), ('FOG LIGHT', 'كشافات'),
+    ('LED COVRE FOG LAMP', 'كشافات'), ('LED COVER FOG LAMP', 'كشافات'),
+    ('HEADLAMP', 'كشافات'), ('HEAD LAMP', 'كشافات'),
     ('HEADLIGHT', 'كشافات'),
-
-    # --- شبك امامي (قبل GRILLE) ---
     ('FRONT GRILL', 'شبك امامي نيكل'),
-
-    # --- كاميرات (جديدة — منفصلة) ---
-    ('REAR CAMERA', 'كاميرات'),
-    ('BACK CAMERA', 'كاميرات'),
-    ('FRONT CAMERA', 'كاميرات'),
-    ('SIDE CAMERA', 'كاميرات'),
-    ('PARKING CAMERA', 'كاميرات'),
-    ('REVERSE CAMERA', 'كاميرات'),
+    ('REAR CAMERA', 'كاميرات'), ('BACK CAMERA', 'كاميرات'),
+    ('FRONT CAMERA', 'كاميرات'), ('SIDE CAMERA', 'كاميرات'),
+    ('PARKING CAMERA', 'كاميرات'), ('REVERSE CAMERA', 'كاميرات'),
     ('CAMERA', 'كاميرات'),
-
-    # --- مسجلات ومشغلات (جديدة) ---
-    ('CD PLAYER', 'مسجلات ومشغلات'),
-    ('CD PLAYERS', 'مسجلات ومشغلات'),
-    ('RADIO', 'مسجلات ومشغلات'),
-    ('RADIOS', 'مسجلات ومشغلات'),
+    ('CD PLAYER', 'مسجلات ومشغلات'), ('CD PLAYERS', 'مسجلات ومشغلات'),
+    ('RADIO', 'مسجلات ومشغلات'), ('RADIOS', 'مسجلات ومشغلات'),
     ('TAPE PLAYER', 'مسجلات ومشغلات'),
-
-    # --- فرشات (جديدة — منفصلة) ---
-    ('FLOOR MAT', 'فرشات'),
-    ('FLOOR MATS', 'فرشات'),
-    ('CAR MAT', 'فرشات'),
-    ('CAR MATS', 'فرشات'),
-    ('FLOOR CARPET', 'فرشات'),
-    ('CARPET', 'فرشات'),
-
-    # --- اكسسوارات (جديدة) ---
-    ('ACCESSORIES', 'اكسسوارات'),
-    ('ACCESSORY', 'اكسسوارات'),
-    ('REAR BOX', 'اكسسوارات'),
-    ('ACCESSOR', 'اكسسوارات'),
-
-    # --- لواصق (جديدة — منفصلة) ---
-    ('STICKER', 'لواصق'),
-    ('STICKERS', 'لواصق'),
-    ('DECAL', 'لواصق'),
-
-    # --- كراسي ومقاعد (جديدة) ---
-    ('CAR SEAT', 'كراسي ومقاعد'),
-    ('CAR SEATS', 'كراسي ومقاعد'),
-    ('SEAT ASSY', 'كراسي ومقاعد'),
-    ('SEAT BELT', 'كراسي ومقاعد'),
-
-    # --- منظف كربيتر (جديدة) ---
-    ('CARB CLEANER', 'منظف كربيتر'),
-    ('CARBURETOR CLEANER', 'منظف كربيتر'),
+    ('FLOOR MAT', 'فرشات'), ('FLOOR MATS', 'فرشات'),
+    ('CAR MAT', 'فرشات'), ('CAR MATS', 'فرشات'),
+    ('FLOOR CARPET', 'فرشات'), ('CARPET', 'فرشات'),
+    ('ACCESSORIES', 'اكسسوارات'), ('ACCESSORY', 'اكسسوارات'),
+    ('REAR BOX', 'اكسسوارات'), ('ACCESSOR', 'اكسسوارات'),
+    ('STICKER', 'لواصق'), ('STICKERS', 'لواصق'), ('DECAL', 'لواصق'),
+    ('CAR SEAT', 'كراسي ومقاعد'), ('CAR SEATS', 'كراسي ومقاعد'),
+    ('SEAT ASSY', 'كراسي ومقاعد'), ('SEAT BELT', 'كراسي ومقاعد'),
+    ('CARB CLEANER', 'منظف كربيتر'), ('CARBURETOR CLEANER', 'منظف كربيتر'),
     ('GASOLINE INJ CLR', 'منظف كربيتر'),
     ('GASOLINE INJECTOR CLEANER', 'منظف كربيتر'),
-    ('INJECTOR CLEANER', 'منظف كربيتر'),
-    ('INJ CLR', 'منظف كربيتر'),
+    ('INJECTOR CLEANER', 'منظف كربيتر'), ('INJ CLR', 'منظف كربيتر'),
     ('FUEL INJECTOR CLEANER', 'منظف كربيتر'),
     ('THROTTLE CLEANER', 'منظف كربيتر'),
-
-    # --- سائل فرامل (جديدة — منفصلة) ---
     ('BRAKE FLUID', 'سائل فرامل'),
-
-    # --- كراسي مكينة (إضافات من القائمة الجديدة) ---
-    ('MOUNTING COMP', 'كراسي مكينة'),
-    ('MOUNTING ENG', 'كراسي مكينة'),
+    ('MOUNTING COMP', 'كراسي مكينة'), ('MOUNTING ENG', 'كراسي مكينة'),
     ('MOUNTING,ENG', 'كراسي مكينة'),
-
-    # --- مساحات الزجاج (إضافات) ---
     ('BLADE ASSY', 'مساحات الزجاج'),
-
-    # --- كنويسات (حماية DISC PAD من CLUTCH DISC فقط) ---
     ('DISC PAD', 'كنويسات'),
-
-    # --- المقابض (جديد) — إلى مجموعة المغالق ---
-    # GRIP = مقبض الباب / مقبض مساعد
-    ('GRIP ASSY ASSIST', 'مغالق'),
-    ('GRIP SUB ASSY', 'مغالق'),
-    ('GRIP ASSY', 'مغالق'),
-    ('ASSIST GRIP', 'مغالق'),
-    ('DOOR GRIP', 'مغالق'),
-    ('HANDLE GRIP', 'مغالق'),
-
-    # --- سلندرات الفرامل والكلتش الهيدروليكية (جديد) ---
-    # نُبقي CYLINDER كما هو في KEYWORDS (سلندر المحرك)
-    # لكن نُقدّم سلندرات الفرامل/الكلتش هنا لضمان تصنيفها الصحيح
-    ('C/M/CLY KIT', 'إصلاح فرامل وكلتش'),
-    ('C/M/CLY', 'إصلاح فرامل وكلتش'),
-    ('CLY KIT', 'إصلاح فرامل وكلتش'),
-    ('MASTER CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('WHEEL CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('CYLINDER KIT', 'إصلاح فرامل وكلتش'),
-    ('SLAVE CYL', 'إصلاح فرامل وكلتش'),
-    ('BRAKE CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('CLUTCH CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('CLUTCH MASTER', 'إصلاح فرامل وكلتش'),
+    ('GRIP ASSY ASSIST', 'مغالق'), ('GRIP SUB ASSY', 'مغالق'),
+    ('GRIP ASSY', 'مغالق'), ('ASSIST GRIP', 'مغالق'),
+    ('DOOR GRIP', 'مغالق'), ('HANDLE GRIP', 'مغالق'),
+    ('C/M/CLY KIT', 'إصلاح فرامل وكلتش'), ('C/M/CLY', 'إصلاح فرامل وكلتش'),
+    ('CLY KIT', 'إصلاح فرامل وكلتش'), ('MASTER CYLINDER', 'إصلاح فرامل وكلتش'),
+    ('WHEEL CYLINDER', 'إصلاح فرامل وكلتش'), ('CYLINDER KIT', 'إصلاح فرامل وكلتش'),
+    ('SLAVE CYL', 'إصلاح فرامل وكلتش'), ('BRAKE CYLINDER', 'إصلاح فرامل وكلتش'),
+    ('CLUTCH CYLINDER', 'إصلاح فرامل وكلتش'), ('CLUTCH MASTER', 'إصلاح فرامل وكلتش'),
     ('BRAKE MASTER', 'إصلاح فرامل وكلتش'),
-
-    # --- جيربوكس (إضافات جديدة من فحص الملف) ---
-    ('PINION', 'القطع غيار جيربوكس'),
-    ('DIFFERENTIAL', 'القطع غيار جيربوكس'),
-
-    # --- محركات (إضافات جديدة من فحص الملف) ---
+    ('PINION', 'القطع غيار جيربوكس'), ('DIFFERENTIAL', 'القطع غيار جيربوكس'),
     ('METER SUB ASSY', 'قطع غيار محركات واجزاء داخليه'),
     ('INTAKE AIR FLOW', 'قطع غيار محركات واجزاء داخليه'),
     ('AIR FLOW METER', 'قطع غيار محركات واجزاء داخليه'),
     ('WATER OUTLET', 'قطع غيار محركات واجزاء داخليه'),
     ('OUTLET WATER', 'قطع غيار محركات واجزاء داخليه'),
-
-    # --- ذراعات (إضافات جديدة من فحص الملف) ---
-    ('TIE ROD END', 'ذراعات'),
-    ('END SUB ASSY TIE', 'ذراعات'),
+    ('TIE ROD END', 'ذراعات'), ('END SUB ASSY TIE', 'ذراعات'),
 ]
 
 KEYWORDS = [
     ('SPARK PLUG LASER', 'شمعات احتراق ليزر'),
     ('SPARK PLUG IRIDIUM', 'شمعات احتراق ليزر'),
-    ('SPARK PLUG', 'شمعات احتراق عادي'),
-    ('PLUG SPARK', 'شمعات احتراق عادي'),
-    ('IRIDIUM', 'شمعات احتراق ليزر'),
-    ('LASER', 'شمعات احتراق ليزر'),
+    ('SPARK PLUG', 'شمعات احتراق عادي'), ('PLUG SPARK', 'شمعات احتراق عادي'),
+    ('IRIDIUM', 'شمعات احتراق ليزر'), ('LASER', 'شمعات احتراق ليزر'),
     ('BEARING', 'بيرنجات'), ('METAL SET', 'بيرنجات'),
     ('METAL KIT', 'بيرنجات'), ('METAL', 'بيرنجات'),
     ('MAIN BEARING', 'بيرنجات'), ('CENTER BEARING', 'بيرنجات'),
     ('CRANK', 'بيرنجات'), ('PISTON', 'بستونات'),
-    ('REPAIR KIT', 'إصلاح فرامل وكلتش'),
-    ('W/C/KIT', 'إصلاح فرامل وكلتش'),
-    ('W/C/CUP', 'إصلاح فرامل وكلتش'),
-    ('W/C/REPAIR', 'إصلاح فرامل وكلتش'),
-    ('W/C', 'إصلاح فرامل وكلتش'),
-    ('CUP SET', 'إصلاح فرامل وكلتش'),
-    ('CUP KIT', 'إصلاح فرامل وكلتش'),
-    ('WHEEL CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('MASTER CYLINDER', 'إصلاح فرامل وكلتش'),
-    ('CYLINDER KIT', 'إصلاح فرامل وكلتش'),
-    ('FITTING KIT', 'إصلاح فرامل وكلتش'),
-    ('BRAKE BOOSTER', 'إصلاح فرامل وكلتش'),
-    ('MASTER VAC', 'إصلاح فرامل وكلتش'),
-    ('SLAVE CYL', 'إصلاح فرامل وكلتش'),
+    ('REPAIR KIT', 'إصلاح فرامل وكلتش'), ('W/C/KIT', 'إصلاح فرامل وكلتش'),
+    ('W/C/CUP', 'إصلاح فرامل وكلتش'), ('W/C/REPAIR', 'إصلاح فرامل وكلتش'),
+    ('W/C', 'إصلاح فرامل وكلتش'), ('CUP SET', 'إصلاح فرامل وكلتش'),
+    ('CUP KIT', 'إصلاح فرامل وكلتش'), ('WHEEL CYLINDER', 'إصلاح فرامل وكلتش'),
+    ('MASTER CYLINDER', 'إصلاح فرامل وكلتش'), ('CYLINDER KIT', 'إصلاح فرامل وكلتش'),
+    ('FITTING KIT', 'إصلاح فرامل وكلتش'), ('BRAKE BOOSTER', 'إصلاح فرامل وكلتش'),
+    ('MASTER VAC', 'إصلاح فرامل وكلتش'), ('SLAVE CYL', 'إصلاح فرامل وكلتش'),
     ('BOOSTER ASM CLU', 'إصلاح فرامل وكلتش'),
     ('CLUTCH DISC', 'صحون كلتش'), ('CLUTCH COVER', 'صحون كلتش'),
     ('CLUTCH DRUM', 'صحون كلتش'),
     ('DISC ASSY CLUTCH', 'صحون كلتش'), ('PLATE', 'صحون كلتش'),
     ('BRAKE DISC', 'صحون فرامل'), ('BRAKE DRUM', 'صحون فرامل'),
-    ('DISC FR', 'صحون فرامل'),
     ('PAD KIT', 'كنويسات'), ('SHOE KIT', 'كنويسات'),
     ('BRAKE PAD', 'كنويسات'), ('BRAKE SHOE', 'كنويسات'),
     ('SHOE ASSY PARKING', 'كنويسات'), ('SHOE ASSY', 'كنويسات'),
     ('ADJUSTER ASSY SHOE', 'كنويسات'),
     ('STRUT SET PARKING', 'كنويسات'),
     ('LINING', 'كنويسات'), ('MVP BRAKE PAD', 'كنويسات'),
-    ('PAD SET', 'كنويسات'),
-    ('ADJUSTER ASSY', 'كنويسات'),
+    ('PAD SET', 'كنويسات'), ('ADJUSTER ASSY', 'كنويسات'),
     ('PIN SET', 'بلتات'), ('BOLT', 'بلتات'), ('NUT', 'بلتات'),
     ('SCREW', 'بلتات'), ('STUD', 'بلتات'), ('DOWEL', 'بلتات'),
     ('PIN', 'بلتات'),
@@ -419,7 +323,7 @@ KEYWORDS = [
     ('CAMBER', 'ذراعات'), ('STAY', 'ذراعات'),
     ('BUMPER', 'صدامات'),
     ('PANEL', 'ابدان خارجيه'), ('DOOR', 'ابدان خارجيه'),
-    ('GLASS', 'ابدان خارجيه'), ('HINGE', 'ابدان خارجيه'),
+    ('HINGE', 'ابدان خارجيه'),
     ('HANDLE', 'ابدان خارجيه'), ('REGULATOR', 'ابدان خارجيه'),
     ('WEATHERSTRIP', 'ابدان خارجيه'), ('MUDGUARD', 'ابدان خارجيه'),
     ('MOLDING', 'ابدان خارجيه'), ('DUCT', 'ابدان خارجيه'),
@@ -526,18 +430,41 @@ def extract_general_name(description):
     text = clean_text(description)
     if not text:
         return "غير مصنف"
-
     for pattern, group_name in PRIORITY_KEYWORDS:
-        regex = r'\b' + re.escape(pattern) + r'\b'
+        regex = r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])'
         if re.search(regex, text):
             return group_name
-
     for pattern, group_name in KEYWORDS:
-        regex = r'\b' + re.escape(pattern) + r'\b'
+        regex = r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])'
         if re.search(regex, text):
             return group_name
-
     return "متنوعات"
+
+
+# ============================================================
+# دوال مساعدة للقراءة من Excel (بدون pandas)
+# ============================================================
+def _to_float(val):
+    if val is None:
+        return 0.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).replace('kg', '').replace('KG', '').strip()
+    if not s or s.lower() in ('nan', 'none'):
+        return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+def _to_str(val):
+    if val is None:
+        return ''
+    s = str(val).strip()
+    if s.lower() in ('nan', 'none'):
+        return ''
+    return s
 
 
 # ============================================================
@@ -617,6 +544,36 @@ class TableRow(GridLayout):
 
 
 # ============================================================
+# بنية بيانات خفيفة تُحاكي DataFrame
+# ============================================================
+class GroupedResult:
+    """تحاكي DataFrame مع الواجهة المستخدمة في الكود."""
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __len__(self):
+        return len(self._rows)
+
+    def iterrows(self):
+        for i, r in enumerate(self._rows):
+            yield i, r
+
+    def col_values(self, col):
+        return [r.get(col) for r in self._rows]
+
+    def col_sum(self, col):
+        total = 0.0
+        for r in self._rows:
+            v = r.get(col)
+            if isinstance(v, (int, float)):
+                total += v
+        return total
+
+    def col_nunique(self, col):
+        return len(set(r.get(col) for r in self._rows))
+
+
+# ============================================================
 # الواجهة الرئيسية
 # ============================================================
 class ExcelApp(BoxLayout):
@@ -625,7 +582,6 @@ class ExcelApp(BoxLayout):
                          spacing=dp(6), **kwargs)
         self.selected_file = None
         self.grouped_result = None
-        self._current_path = '/storage/emulated/0'
         self.file_manager_popup = None
         self.file_grid = None
         self._has_gross = False
@@ -803,7 +759,6 @@ class ExcelApp(BoxLayout):
         popup.open()
 
     def show_error(self, msg):
-        """نسخة موحّدة لتفادي الالتباس مع _show_error"""
         self._show_error(msg)
 
     def _show_error(self, msg):
@@ -992,18 +947,15 @@ class ExcelApp(BoxLayout):
         self.show_success(f"تم اختيار: {os.path.basename(path)}")
 
     # ============================================================
-    # اسم فريد (ترقيم عند التكرار) — معرّفة مرة واحدة فقط
+    # اسم فريد
     # ============================================================
     def _get_unique_filename(self, directory, base_name):
-        """report.xlsx → report (1).xlsx → report (2).xlsx"""
         name_part, ext_part = os.path.splitext(base_name)
         if not ext_part:
             ext_part = '.xlsx'
-
         candidate = os.path.join(directory, base_name)
         if not os.path.exists(candidate):
             return base_name
-
         counter = 1
         while True:
             new_name = f"{name_part} ({counter}){ext_part}"
@@ -1013,7 +965,7 @@ class ExcelApp(BoxLayout):
             counter += 1
 
     # ============================================================
-    # التجميع
+    # التجميع — بدون pandas
     # ============================================================
     def start_grouping(self, instance):
         if not self.selected_file:
@@ -1025,63 +977,88 @@ class ExcelApp(BoxLayout):
 
     def _process_file(self):
         try:
-            import pandas as pd
-            df = pd.read_excel(self.selected_file)
+            from openpyxl import load_workbook
 
-            missing = [c for c in BASE_REQUIRED_COLUMNS if c not in df.columns]
+            wb = load_workbook(self.selected_file, data_only=True,
+                               read_only=True)
+            ws = wb.active
+
+            # قراءة الرأس
+            header_vals = []
+            for cell in ws[1]:
+                header_vals.append(_to_str(cell.value))
+            col_map = {name: idx for idx, name in enumerate(header_vals)
+                       if name}
+
+            missing = [c for c in BASE_REQUIRED_COLUMNS
+                       if c not in col_map]
             if missing:
+                wb.close()
                 Clock.schedule_once(
                     lambda dt: self._show_error(
                         "أعمدة مفقودة:\n" + "\n".join(missing))
                 )
                 return
 
-            used_columns = list(BASE_REQUIRED_COLUMNS)
-            self._has_gross = 'Gross weight' in df.columns
-            if self._has_gross:
-                used_columns.insert(3, 'Gross weight')
+            has_gross = 'Gross weight' in col_map
+            self._has_gross = has_gross
 
-            df = df[used_columns].copy()
-            df['Description'] = df['Description'].astype(str).str.strip()
-            df['Country of Origin'] = df['Country of Origin'].astype(str).str.strip()
+            idx_desc = col_map['Description']
+            idx_origin = col_map['Country of Origin']
+            idx_qty = col_map['Packing qty.']
+            idx_net = col_map['Net weight']
+            idx_gross = col_map.get('Gross weight', -1)
 
-            numeric_cols = ['Packing qty.', 'Net weight']
-            if self._has_gross:
-                numeric_cols.append('Gross weight')
+            # تجميع
+            groups = {}
+            for row in ws.iter_rows(min_row=2, values_only=True):
+                if row is None:
+                    continue
+                # حماية من صفوف أقصر من الرأس
+                max_idx = max(idx_desc, idx_origin, idx_qty, idx_net,
+                              idx_gross if idx_gross >= 0 else 0)
+                if len(row) <= max_idx:
+                    continue
 
-            for col in numeric_cols:
-                df[col] = df[col].astype(str).str.replace('kg', '', regex=False)
-                df[col] = df[col].astype(str).str.replace('KG', '', regex=False)
-                df[col] = df[col].astype(str).str.strip()
-                df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+                desc = _to_str(row[idx_desc])
+                origin = _to_str(row[idx_origin])
+                if not desc or not origin:
+                    continue
 
-            df = df[
-                (~df['Description'].isin(['', 'nan', 'None'])) &
-                (~df['Country of Origin'].isin(['', 'nan', 'None']))
-            ]
+                qty = _to_float(row[idx_qty])
+                net = _to_float(row[idx_net])
+                gross = (_to_float(row[idx_gross])
+                         if idx_gross >= 0 else 0.0)
 
-            df['General_Name'] = df['Description'].apply(extract_general_name)
+                general = extract_general_name(desc)
+                key = (general, origin)
 
-            agg_dict = {'Packing qty.': 'sum', 'Net weight': 'sum'}
-            if self._has_gross:
-                agg_dict['Gross weight'] = 'sum'
+                if key not in groups:
+                    groups[key] = {'qty': 0.0, 'net': 0.0, 'gross': 0.0}
+                groups[key]['qty'] += qty
+                groups[key]['net'] += net
+                groups[key]['gross'] += gross
 
-            grouped = df.groupby(
-                ['General_Name', 'Country of Origin'],
-                as_index=False, sort=False
-            ).agg(agg_dict)
+            wb.close()
 
-            grouped = grouped.sort_values(
-                by=['Net weight'], ascending=False, kind='stable'
-            ).reset_index(drop=True)
+            # بناء النتيجة
+            rows_list = []
+            for (general, origin), vals in groups.items():
+                rows_list.append({
+                    'General_Name': general,
+                    'Country of Origin': origin,
+                    'Packing qty.': vals['qty'],
+                    'Net weight': vals['net'],
+                    'Gross weight': vals['gross'],
+                    'Full_Description': f'قطع غيار سيارات - {general}',
+                })
 
-            # ✅ عمود وصفي للعرض فقط — لا يؤثر على التصنيف أو التجميع
-            grouped['Full_Description'] = (
-                'قطع غيار سيارات - ' + grouped['General_Name']
-            )
+            rows_list.sort(key=lambda r: r['Net weight'], reverse=True)
 
+            grouped = GroupedResult(rows_list)
             self.grouped_result = grouped
-            Clock.schedule_once(lambda dt: self._display_results(grouped))
+            Clock.schedule_once(
+                lambda dt: self._display_results(grouped))
 
         except Exception as e:
             import traceback
@@ -1124,20 +1101,20 @@ class ExcelApp(BoxLayout):
                 row_num += 1
 
             add_separator()
-            g_total = (f'{grouped["Gross weight"].sum():,.2f}'
+            g_total = (f'{grouped.col_sum("Gross weight"):,.2f}'
                        if has_gross else '—')
             self.results_grid.add_widget(
                 TableRow(['', ar('الإجمالي العام'), '',
-                          f'{grouped["Packing qty."].sum():,.2f}',
+                          f'{grouped.col_sum("Packing qty."):,.2f}',
                           g_total,
-                          f'{grouped["Net weight"].sum():,.2f}'],
+                          f'{grouped.col_sum("Net weight"):,.2f}'],
                          C_GRAND_BG, C_GRAND_FG, height=58, bold=True)
             )
 
             self.status.text = ar(
                 f'✔ عدد السجلات: {len(grouped)} — '
-                f'المناشئ: {grouped["Country of Origin"].nunique()} — '
-                f'المجموعات: {grouped["General_Name"].nunique()}'
+                f'المناشئ: {grouped.col_nunique("Country of Origin")} — '
+                f'المجموعات: {grouped.col_nunique("General_Name")}'
             )
             self.status.color = (0.18, 0.55, 0.34, 1)
             self.btn_group.disabled = False
@@ -1149,19 +1126,14 @@ class ExcelApp(BoxLayout):
             self._show_error(f"خطأ في العرض:\n{e}")
 
     # ============================================================
-    # الحفظ — النسخة المُصحّحة
+    # الحفظ
     # ============================================================
     def save_excel(self, instance):
-        """حفظ النتائج دائماً في مجلد البرنامج — بنفس اسم الملف المستورد"""
         if self.grouped_result is None:
             return
 
-        # ✅ مجلد البرنامج — مكان الحفظ الثابت
-        APP_DIR = os.path.dirname(os.path.abspath(__file__))
-        if not os.path.isdir(APP_DIR):
-            APP_DIR = '/storage/emulated/0'
+        APP_DIR = _get_writable_app_dir()
 
-        # ✅ الاسم الافتراضي = اسم الملف المستورد (مع تحويل الامتداد)
         if self.selected_file:
             _default_name = os.path.basename(self.selected_file)
             if not _default_name.lower().endswith('.xlsx'):
@@ -1169,14 +1141,11 @@ class ExcelApp(BoxLayout):
         else:
             _default_name = 'grouped_results.xlsx'
 
-        # ✅ مربع الإدخال يعرض الاسم الفعلي مع الترقيم المتوقع
         _preview_name = self._get_unique_filename(APP_DIR, _default_name)
 
-        # ===== بناء نافذة الحفظ =====
         content = BoxLayout(orientation='vertical', spacing=dp(10),
                             padding=dp(15))
 
-        # عنوان صغير
         title_lbl = Label(
             text=ar('💾 حفظ النتائج'),
             font_name=FONT_NAME, font_size='18sp', bold=True,
@@ -1185,7 +1154,6 @@ class ExcelApp(BoxLayout):
         )
         content.add_widget(title_lbl)
 
-        # عرض مجلد الحفظ (ثابت)
         dir_lbl = Label(
             text=ar(f'📁 المجلد: {APP_DIR}'),
             font_name=FONT_NAME, font_size='11sp',
@@ -1196,7 +1164,6 @@ class ExcelApp(BoxLayout):
         dir_lbl.bind(size=lambda s, *a: setattr(s, 'text_size', s.size))
         content.add_widget(dir_lbl)
 
-        # مربع اسم الملف
         name_hint = Label(
             text=ar('اسم الملف:'),
             font_name=FONT_NAME, font_size='13sp', bold=True,
@@ -1215,10 +1182,8 @@ class ExcelApp(BoxLayout):
         )
         content.add_widget(filename_input)
 
-        # فاصل
         content.add_widget(Label(size_hint_y=None, height=dp(5)))
 
-        # ===== الأزرار =====
         btns = BoxLayout(size_hint_y=None, height=dp(55), spacing=dp(10))
         b_ok = ClassicButton(
             text=ar('💾 حفظ'), font_name=FONT_NAME,
@@ -1240,7 +1205,6 @@ class ExcelApp(BoxLayout):
             auto_dismiss=False
         )
 
-        # ===== دالة الحفظ =====
         def do_save(inst):
             try:
                 from openpyxl import Workbook
@@ -1251,12 +1215,9 @@ class ExcelApp(BoxLayout):
                 fname = filename_input.text.strip() or _default_name
                 if not fname.lower().endswith('.xlsx'):
                     fname += '.xlsx'
-
-                # ✅ الترقيم التلقائي عند التكرار — داخل مجلد البرنامج فقط
                 fname = self._get_unique_filename(APP_DIR, fname)
                 out_path = os.path.join(APP_DIR, fname)
 
-                # --- بناء البيانات ---
                 rows_data = []
                 grouped = self.grouped_result
                 has_gross = self._has_gross
@@ -1274,17 +1235,16 @@ class ExcelApp(BoxLayout):
                     })
                     row_num += 1
 
-                g_total = (round(grouped['Gross weight'].sum(), 2)
+                g_total = (round(grouped.col_sum('Gross weight'), 2)
                            if has_gross else '—')
                 rows_data.append({
                     'type': 'grand',
                     'values': ['', 'الإجمالي العام', '',
-                               round(grouped['Packing qty.'].sum(), 2),
+                               round(grouped.col_sum('Packing qty.'), 2),
                                g_total,
-                               round(grouped['Net weight'].sum(), 2)]
+                               round(grouped.col_sum('Net weight'), 2)]
                 })
 
-                # --- بناء ملف Excel ---
                 wb = Workbook()
                 ws = wb.active
                 ws.title = 'النتائج'
@@ -1364,7 +1324,6 @@ class ExcelApp(BoxLayout):
                 self.status.color = (0.18, 0.55, 0.34, 1)
                 popup.dismiss()
 
-                # ✅ نافذة السؤال: هل تريد فتح الملف؟
                 self._show_excel_open_dialog(out_path)
 
             except Exception as e:
@@ -1405,13 +1364,16 @@ class ExcelApp(BoxLayout):
             background_color=(1, 1, 1, 1)
         )
 
+        def on_open(x):
+            popup.dismiss()
+            self._open_file_logic(excel_path)
+
         open_btn = Button(
             text=self.get_arabic_text("نعم، فتح"), font_name=font_name,
             background_normal='', background_color=(0.25, 0.65, 0.35, 1),
             color=(1, 1, 1, 1), bold=True
         )
-        open_btn.bind(on_release=lambda x: [self._open_file_logic(excel_path),
-                                              popup.dismiss()])
+        open_btn.bind(on_release=on_open)
 
         close_btn = Button(
             text=self.get_arabic_text("لا، إغلاق"), font_name=font_name,
@@ -1427,7 +1389,6 @@ class ExcelApp(BoxLayout):
 
     def _open_file_logic(self, file_path):
         try:
-            from kivy.utils import platform
             if platform == 'android':
                 from jnius import autoclass, cast
                 StrictMode = autoclass('android.os.StrictMode')
@@ -1441,9 +1402,9 @@ class ExcelApp(BoxLayout):
                 file_obj = File(file_path)
                 uri = Uri.fromFile(file_obj)
 
-                mime_type = "application/pdf"
-                if file_path.lower().endswith(('.xlsx', '.xls')):
-                    mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                if file_path.lower().endswith(('.xls',)):
+                    mime_type = "application/vnd.ms-excel"
                 elif file_path.lower().endswith('.csv'):
                     mime_type = "text/csv"
 
@@ -1469,10 +1430,6 @@ class ExcelGroupingApp(App):
     def build(self):
         self.title = ar('تجميع الإكسل')
         return ExcelApp()
-
-
-class MainApp(ExcelGroupingApp):
-    pass
 
 
 if __name__ == '__main__':
