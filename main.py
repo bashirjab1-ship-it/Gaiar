@@ -87,20 +87,20 @@ except Exception as e:
 # مسار الحفظ / القراءة
 # ============================================================
 def _get_writable_app_dir():
-    try:
-        if platform == 'android':
-            try:
-                from android.storage import primary_external_storage_path
-                base = primary_external_storage_path()
-                d = os.path.join(base, 'ExcelGrouping')
-            except Exception:
-                d = '/storage/emulated/0/ExcelGrouping'
-        else:
-            d = os.path.dirname(os.path.abspath(__file__))
+    """استخدام مسار ثابت وموثوق"""
+    candidates = [
+        '/storage/emulated/0/ExcelGrouping',
+        '/sdcard/ExcelGrouping',
+    ]
+    for d in candidates:
         try:
             os.makedirs(d, exist_ok=True)
+            return d
         except Exception:
-            pass
+            continue
+    # fallback
+    try:
+        d = os.path.dirname(os.path.abspath(__file__))
         return d
     except Exception:
         return '/storage/emulated/0'
@@ -644,11 +644,11 @@ class ExcelApp(BoxLayout):
                 for item in excel_files:
                     full = os.path.join(path, item)
                     btn = Button(
-                        text=item, size_hint_y=None, height=dp(52),
-                        font_name=FONT_NAME,
-                        background_normal='',
-                        background_color=(0.18, 0.55, 0.34, 1)
-                    )
+            text=ar(item), size_hint_y=None, height=dp(52),
+            font_name=FONT_NAME,
+            background_normal='',
+            background_color=(0.18, 0.55, 0.34, 1)
+        )
                     btn.bind(on_press=lambda x, p=full: self.select_excel_file(p))
                     grid.add_widget(btn)
         except Exception as e:
