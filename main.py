@@ -63,17 +63,32 @@ def ar(text):
 FONT_NAME = 'Roboto'
 try:
     _candidates = [
+        # 1. داخل مجلد fonts (بحرف صغير)
         resource_find('fonts/Amiri-Regular.ttf'),
         'fonts/Amiri-Regular.ttf',
         os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      'fonts', 'Amiri-Regular.ttf'),
+        # 2. بجانب main.py مباشرة (كما هو في GitHub)
+        resource_find('Amiri-Regular.ttf'),
+        'Amiri-Regular.ttf',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     'Amiri-Regular.ttf'),
+        # 3. مسارات Android
+        '/data/data/org.example.excelgrouping/files/app/Amiri-Regular.ttf',
+        '/data/data/org.example.excelgrouping/files/app/fonts/Amiri-Regular.ttf',
+        # 4. على بطاقة SD (بحرف كبير وصغير)
+        '/storage/emulated/0/Fonts/Amiri-Regular.ttf',
+        '/storage/emulated/0/fonts/Amiri-Regular.ttf',
+        '/storage/emulated/0/Gaiar/Fonts/Amiri-Regular.ttf',
     ]
     for _fp in _candidates:
         if _fp and os.path.exists(_fp):
             LabelBase.register(name='Arabic', fn_regular=_fp)
             FONT_NAME = 'Arabic'
-            Logger.info("Font loaded: %s" % _fp)
+            Logger.info("Font loaded from: %s" % _fp)
             break
+    else:
+        Logger.warning("No font found in any candidate path")
 except Exception as e:
     Logger.warning("Font load failed: %s" % e)
 
