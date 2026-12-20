@@ -17,8 +17,10 @@ android.ndk_api = 24
 android.accept_sdk_license = True
 android.use_aapt2 = True
 android.archs = arm64-v8a
+
+# إعدادات أدوات البناء
 android.build_tools_version = 34.0.0
-android.skip_update = True
+android.skip_update = False
 
 p4a.branch = master
 
