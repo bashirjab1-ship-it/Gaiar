@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 برنامج تجميع بيانات الإكسل — واجهة Kivy آمنة
-بدون إيموجي، بدون canvas معقد، بدون pandas
+بدون منتقي معقد — يقرأ مباشرة من مجلد التطبيق
 """
 
 import os
@@ -25,11 +25,6 @@ from kivy.clock import Clock
 from kivy.utils import platform
 from kivy.resources import resource_find
 from kivy.logger import Logger
-
-try:
-    from android import activity as android_activity
-except Exception:
-    android_activity = None
 
 Window.clearcolor = (0.96, 0.94, 0.88, 1)
 
@@ -89,7 +84,7 @@ except Exception as e:
 
 
 # ============================================================
-# مسار الحفظ
+# مسار الحفظ / القراءة
 # ============================================================
 def _get_writable_app_dir():
     try:
@@ -505,7 +500,6 @@ class ExcelApp(BoxLayout):
         self.file_manager_popup = None
         self.file_grid = None
         self._has_gross = False
-        self._intent_code = 4242
 
         # العنوان
         title_lbl = Label(
@@ -590,9 +584,6 @@ class ExcelApp(BoxLayout):
         self.add_widget(self.scroll)
 
     # ---------- دوال مساعدة ----------
-    def get_font_name(self):
-        return FONT_NAME
-
     def show_info(self, msg):
         popup = Popup(
             title=ar('معلومة'), title_font=FONT_NAME,
@@ -610,180 +601,63 @@ class ExcelApp(BoxLayout):
             pass
         popup = Popup(
             title=ar('خطأ'), title_font=FONT_NAME,
-            content=Label(text=ar(msg), font_name=FONT_NAME),
+            content=Label(text=ar(str(msg)), font_name=FONT_NAME),
             size_hint=(0.85, 0.5)
         )
         popup.open()
 
-    # ---------- فتح الملفات (منتقي Android الرسمي) ----------
+    # ---------- فتح الملفات (من المجلد المخصص) ----------
     def open_file_chooser(self, instance):
         try:
-            if platform == 'android':
-                self._open_android_picker()
-            else:
-                self._open_simple_chooser('/storage/emulated/0')
+            folder = _get_writable_app_dir()
+            self._open_simple_chooser(folder)
         except Exception as e:
             Logger.exception("open_file_chooser error")
-            self._show_error(f"خطأ في فتح المنتقي: {e}")
-
-    def _open_android_picker(self):
-        """فتح منتقي ملفات Android الرسمي (بدون صلاحيات)"""
-        from jnius import autoclass, cast
-
-        PythonActivity = autoclass('org.kivy.android.PythonActivity')
-        Intent = autoclass('android.content.Intent')
-
-        intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-        intent.addCategory(Intent.CATEGORY_OPENABLE)
-        intent.setType('*/*')
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, [
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.ms-excel",
-            "application/vnd.ms-excel.sheet.macroEnabled.12",
-        ])
-
-        current_activity = cast('android.app.Activity',
-                                PythonActivity.mActivity)
-
-        if android_activity is None:
-            self._show_error("android.activity غير متاح")
-            return
-
-        def on_activity_result(request_code, result_code, data):
-            try:
-                if request_code != self._intent_code:
-                    return
-                if data is None:
-                    return
-                uri = data.getData()
-                if uri is None:
-                    return
-
-                # جرّب الحصول على المسار المباشر أولاً
-                path = self._get_path_from_uri(uri)
-                if not path or not os.path.exists(path):
-                    path = self._copy_uri_to_app(uri)
-
-                if path and os.path.exists(path):
-                    self.selected_file = path
-                    self.status.text = ar(
-                        f'الملف: {os.path.basename(path)}')
-                    self.status.color = (0.20, 0.45, 0.18, 1)
-                    self.btn_group.disabled = False
-                    self.show_info(
-                        f"تم اختيار: {os.path.basename(path)}")
-                else:
-                    self._show_error("لم نتمكن من قراءة الملف المختار")
-            except Exception as e:
-                Logger.exception("result handler error")
-                self._show_error(f"خطأ في قراءة الملف: {e}")
-
-        try:
-            android_activity.unbind(on_activity_result=on_activity_result)
-        except Exception:
-            pass
-        android_activity.bind(on_activity_result=on_activity_result)
-
-        current_activity.startActivityForResult(intent, self._intent_code)
-
-    def _get_path_from_uri(self, uri):
-        """محاولة استخراج مسار من URI"""
-        try:
-            from jnius import autoclass
-            DocumentsContract = autoclass(
-                'android.provider.DocumentsContract')
-            doc_id = DocumentsContract.getDocumentId(uri)
-            if doc_id and ':' in doc_id:
-                parts = doc_id.split(':', 1)
-                if parts[0] == 'primary':
-                    path = '/storage/emulated/0/' + parts[1]
-                    if os.path.exists(path):
-                        return path
-        except Exception:
-            pass
-        return None
-
-    def _copy_uri_to_app(self, uri):
-        """نسخ الملف إلى مجلد التطبيق"""
-        try:
-            from jnius import autoclass, cast
-            PythonActivity = autoclass('org.kivy.android.PythonActivity')
-            activity = cast('android.app.Activity',
-                            PythonActivity.mActivity)
-            resolver = activity.getContentResolver()
-
-            input_stream = resolver.openInputStream(uri)
-
-            name = None
-            try:
-                OpenableColumns = autoclass(
-                    'android.provider.OpenableColumns')
-                cursor = resolver.query(uri, None, None, None, None)
-                if cursor is not None:
-                    idx = cursor.getColumnIndex(
-                        OpenableColumns.DISPLAY_NAME)
-                    if idx >= 0 and cursor.moveToFirst():
-                        name = cursor.getString(idx)
-                    cursor.close()
-            except Exception:
-                pass
-
-            if not name:
-                name = 'selected.xlsx'
-
-            dest_dir = _get_writable_app_dir()
-            dest_path = os.path.join(dest_dir, name)
-
-            try:
-                if os.path.exists(dest_path):
-                    os.remove(dest_path)
-            except Exception:
-                pass
-
-            out = open(dest_path, 'wb')
-            buf = bytearray(8192)
-            while True:
-                n = input_stream.read(buf)
-                if n == -1:
-                    break
-                out.write(bytes(buf[:n]))
-            out.close()
-            input_stream.close()
-            return dest_path
-        except Exception:
-            Logger.exception("copy_uri_to_app error")
-            return None
+            self._show_error(f"خطأ في فتح المجلد: {e}")
 
     def _open_simple_chooser(self, path):
-        """منتقي بسيط لسطح المكتب"""
         content = BoxLayout(orientation='vertical',
                             spacing=dp(10), padding=dp(10))
         content.add_widget(Label(
-            text=ar('اختر ملف Excel'),
-            font_name=FONT_NAME, font_size='15sp', bold=True,
-            size_hint_y=None, height=dp(40)
+            text=ar(f'اختر ملف Excel من: {path}'),
+            font_name=FONT_NAME, font_size='14sp', bold=True,
+            size_hint_y=None, height=dp(50)
         ))
         grid = GridLayout(cols=1, spacing=dp(4),
                           size_hint_y=None, padding=dp(4))
         grid.bind(minimum_height=grid.setter('height'))
+        
         try:
-            for item in sorted(os.listdir(path)):
-                if item.lower().endswith(('.xlsx', '.xls', '.xlsm')):
+            if not os.path.exists(path):
+                os.makedirs(path, exist_ok=True)
+            items = sorted(os.listdir(path))
+            excel_files = [i for i in items if i.lower().endswith(('.xlsx', '.xls', '.xlsm'))]
+            
+            if not excel_files:
+                grid.add_widget(Label(
+                    text=ar('لا توجد ملفات Excel في هذا المجلد\nقم بنقل ملف الإكسل إلى:\n' + path),
+                    font_name=FONT_NAME, size_hint_y=None, height=dp(120),
+                    halign='center', valign='middle',
+                    text_size=(dp(300), None)
+                ))
+            else:
+                for item in excel_files:
                     full = os.path.join(path, item)
                     btn = Button(
-                        text=item, size_hint_y=None, height=dp(48),
+                        text=item, size_hint_y=None, height=dp(52),
                         font_name=FONT_NAME,
                         background_normal='',
                         background_color=(0.18, 0.55, 0.34, 1)
                     )
-                    btn.bind(on_press=lambda x, p=full:
-                             self.select_excel_file(p))
+                    btn.bind(on_press=lambda x, p=full: self.select_excel_file(p))
                     grid.add_widget(btn)
         except Exception as e:
             Logger.warning("listdir error: %s" % e)
+
         scroll = ScrollView()
         scroll.add_widget(grid)
         content.add_widget(scroll)
+        
         close_btn = Button(
             text=ar('إغلاق'), size_hint_y=None, height=dp(45),
             font_name=FONT_NAME,
@@ -791,9 +665,10 @@ class ExcelApp(BoxLayout):
             background_color=(0.75, 0.2, 0.2, 1)
         )
         content.add_widget(close_btn)
+        
         self.file_manager_popup = Popup(
             title='', content=content,
-            size_hint=(0.9, 0.85), separator_height=0
+            size_hint=(0.92, 0.8), separator_height=0
         )
         close_btn.bind(on_press=self.file_manager_popup.dismiss)
         self.file_manager_popup.open()
@@ -805,6 +680,7 @@ class ExcelApp(BoxLayout):
         self.btn_group.disabled = False
         if self.file_manager_popup:
             self.file_manager_popup.dismiss()
+        self.show_info(f"تم اختيار: {os.path.basename(path)}")
 
     # ---------- اسم فريد ----------
     def _get_unique_filename(self, directory, base_name):
@@ -948,8 +824,7 @@ class ExcelApp(BoxLayout):
                 )
             )
 
-            self.status.text = ar(
-                f'تم التجميع: {len(grouped)} سجل')
+            self.status.text = ar(f'تم التجميع: {len(grouped)} سجل')
             self.status.color = (0.18, 0.55, 0.34, 1)
             self.btn_group.disabled = False
             self.btn_save.disabled = False
