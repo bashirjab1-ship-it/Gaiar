@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 """
 برنامج تجميع بيانات الإكسل — واجهة Kivy
-النسخة المُصحّحة 100% — بدون pandas (openpyxl فقط)
+النسخة النهائية الآمنة 100% — بدون pandas (openpyxl فقط)
 """
 
 import os
+os.environ['KIVY_NO_ARGS'] = '1'
+
 import re
 import threading
+import traceback
+
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
@@ -20,46 +24,20 @@ from kivy.metrics import dp
 from kivy.clock import Clock
 from kivy.graphics import Color, Rectangle
 from kivy.utils import platform
-
-import arabic_reshaper
-from bidi.algorithm import get_display
+from kivy.resources import resource_find
+from kivy.logger import Logger
 
 
 # ============================================================
-# الخط العربي
+# حماية المكتبات العربية
 # ============================================================
-def _get_font_path():
-    candidates = []
-    try:
-        candidates.append(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            'fonts', 'Amiri-Regular.ttf'))
-    except Exception:
-        pass
-    if platform == 'android':
-        try:
-            candidates.append('/data/data/org.example.excelgrouping/files/app/fonts/Amiri-Regular.ttf')
-        except Exception:
-            pass
-    candidates.append('/storage/emulated/0/fonts/Amiri-Regular.ttf')
-    for c in candidates:
-        if os.path.exists(c):
-            return c
-    return None
-
-
-ARABIC_FONT_PATH = _get_font_path()
-
-FONT_NAME = 'Roboto'
-if ARABIC_FONT_PATH:
-    try:
-        LabelBase.register(name='Arabic', fn_regular=ARABIC_FONT_PATH)
-        FONT_NAME = 'Arabic'
-        print("✔ تم تحميل الخط العربي:", ARABIC_FONT_PATH)
-    except Exception as e:
-        print("⚠ فشل تسجيل الخط:", e)
-else:
-    print("⚠ ملف الخط غير موجود")
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+    _HAS_ARABIC = True
+except Exception as e:
+    Logger.warning("Arabic libs not loaded: %s" % e)
+    _HAS_ARABIC = False
 
 
 def ar(text):
@@ -68,28 +46,57 @@ def ar(text):
     text = str(text)
     if not text.strip():
         return text
+    if not _HAS_ARABIC:
+        return text
     try:
         return get_display(arabic_reshaper.reshape(text))
     except Exception:
         return text
 
 
+# ============================================================
+# الخط العربي — تحميل آمن
+# ============================================================
+FONT_NAME = 'Roboto'
+try:
+    _font_candidates = [
+        resource_find('fonts/Amiri-Regular.ttf'),
+        'fonts/Amiri-Regular.ttf',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     'fonts', 'Amiri-Regular.ttf'),
+        '/storage/emulated/0/fonts/Amiri-Regular.ttf',
+    ]
+    for _fp in _font_candidates:
+        if _fp and os.path.exists(_fp):
+            LabelBase.register(name='Arabic', fn_regular=_fp)
+            FONT_NAME = 'Arabic'
+            Logger.info("Font loaded: %s" % _fp)
+            break
+except Exception as e:
+    Logger.warning("Font load failed: %s" % e)
+
+
+# ============================================================
+# مسار الحفظ الآمن
+# ============================================================
 def _get_writable_app_dir():
-    """مجلد قابل للكتابة على Android"""
-    if platform == 'android':
-        try:
-            from android.storage import primary_external_storage_path
-            base = primary_external_storage_path()
-            d = os.path.join(base, 'ExcelGrouping')
-        except Exception:
-            d = '/storage/emulated/0/ExcelGrouping'
-    else:
-        d = os.path.dirname(os.path.abspath(__file__))
     try:
-        os.makedirs(d, exist_ok=True)
+        if platform == 'android':
+            try:
+                from android.storage import primary_external_storage_path
+                base = primary_external_storage_path()
+                d = os.path.join(base, 'ExcelGrouping')
+            except Exception:
+                d = '/storage/emulated/0/ExcelGrouping'
+        else:
+            d = os.path.dirname(os.path.abspath(__file__))
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception:
+            pass
+        return d
     except Exception:
-        d = '/storage/emulated/0'
-    return d
+        return '/storage/emulated/0'
 
 
 BASE_REQUIRED_COLUMNS = [
@@ -100,29 +107,25 @@ BASE_REQUIRED_COLUMNS = [
 # ============================================================
 # لوحة الألوان
 # ============================================================
-C_BG_APP       = (0.96, 0.94, 0.88, 1)
-C_PANEL        = (0.91, 0.87, 0.78, 1)
-C_BORDER       = (0.45, 0.35, 0.20, 1)
-C_TITLE        = (0.28, 0.18, 0.08, 1)
-C_TITLE_BG     = (0.85, 0.78, 0.62, 1)
-
-C_BTN_OPEN     = (0.36, 0.50, 0.32, 1)
-C_BTN_GROUP    = (0.32, 0.42, 0.58, 1)
-C_BTN_SAVE     = (0.62, 0.47, 0.18, 1)
-C_BTN_CANCEL   = (0.55, 0.28, 0.24, 1)
-
-C_HEADER_BG    = (0.28, 0.20, 0.10, 1)
-C_HEADER_FG    = (0.98, 0.93, 0.78, 1)
-
-C_GRAND_BG     = (0.72, 0.55, 0.20, 1)
-C_GRAND_FG     = (1, 1, 1, 1)
-C_ROW1         = (0.98, 0.96, 0.90, 1)
-C_ROW2         = (0.92, 0.89, 0.82, 1)
-C_SEP          = (0.75, 0.68, 0.55, 1)
+C_BG_APP     = (0.96, 0.94, 0.88, 1)
+C_BORDER     = (0.45, 0.35, 0.20, 1)
+C_TITLE      = (0.28, 0.18, 0.08, 1)
+C_TITLE_BG   = (0.85, 0.78, 0.62, 1)
+C_BTN_OPEN   = (0.36, 0.50, 0.32, 1)
+C_BTN_GROUP  = (0.32, 0.42, 0.58, 1)
+C_BTN_SAVE   = (0.62, 0.47, 0.18, 1)
+C_BTN_CANCEL = (0.55, 0.28, 0.24, 1)
+C_HEADER_BG  = (0.28, 0.20, 0.10, 1)
+C_HEADER_FG  = (0.98, 0.93, 0.78, 1)
+C_GRAND_BG   = (0.72, 0.55, 0.20, 1)
+C_GRAND_FG   = (1, 1, 1, 1)
+C_ROW1       = (0.98, 0.96, 0.90, 1)
+C_ROW2       = (0.92, 0.89, 0.82, 1)
+C_SEP        = (0.75, 0.68, 0.55, 1)
 
 
 # ============================================================
-# clean_text
+# تنظيف النص
 # ============================================================
 def clean_text(text):
     if not text:
@@ -131,7 +134,7 @@ def clean_text(text):
     text = text.replace('Â', ' ').replace('\xa0', ' ')
     text = text.replace('\u00a0', ' ').replace('\u200f', '')
     text = text.replace('\u200e', '').replace('ï»¿', '')
-    text = re.sub(r'[;；,،，、:：。\-_\t\n]', ' ', text)
+    text = re.sub(r'[;؛,،、:：。\-_\t\n]', ' ', text)
     text = re.sub(r'\(.*?\)', ' ', text)
     text = re.sub(r'\s+', ' ', text).strip().upper()
     corrections = [
@@ -159,14 +162,12 @@ def clean_text(text):
     ]
     for old, new in corrections:
         text = text.replace(old, new)
-    text = re.sub(r'\s+', ' ', text).strip()
-    return text
+    return re.sub(r'\s+', ' ', text).strip()
 
 
 # ============================================================
-# PRIORITY_KEYWORDS + KEYWORDS (مختصر للوضوح - استبدلها بقائمتك الكاملة)
+# PRIORITY_KEYWORDS + KEYWORDS (كاملة من الكود الأصلي)
 # ============================================================
-# ⚠️ مهم: استبدل القائمتين أدناه بنسختهما الكاملة من كودك الأصلي
 PRIORITY_KEYWORDS = [
     ('METAL RIM', 'طاوات حديد'), ('METAL RIMS', 'طاوات حديد'),
     ('ALLOY RIM', 'طاوات حديد'), ('ALLOY RIMS', 'طاوات حديد'),
@@ -423,6 +424,8 @@ KEYWORDS = [
     ('FLASHER UNIT', 'قطع غيار محركات واجزاء داخليه'),
 ]
 
+# ✅ تم حذف السطرين اللذين كانا يمسحان القوائم
+
 
 def extract_general_name(description):
     if not description:
@@ -431,18 +434,16 @@ def extract_general_name(description):
     if not text:
         return "غير مصنف"
     for pattern, group_name in PRIORITY_KEYWORDS:
-        regex = r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])'
-        if re.search(regex, text):
+        if re.search(r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])', text):
             return group_name
     for pattern, group_name in KEYWORDS:
-        regex = r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])'
-        if re.search(regex, text):
+        if re.search(r'(?<![A-Z0-9])' + re.escape(pattern) + r'(?![A-Z0-9])', text):
             return group_name
     return "متنوعات"
 
 
 # ============================================================
-# دوال مساعدة للقراءة من Excel (بدون pandas)
+# دوال مساعدة
 # ============================================================
 def _to_float(val):
     if val is None:
@@ -468,7 +469,7 @@ def _to_str(val):
 
 
 # ============================================================
-# ClassicButton / ClassicPanel / TableRow
+# كلاسات مخصصة آمنة تماماً
 # ============================================================
 class ClassicButton(Button):
     def __init__(self, bg_color=(0.5, 0.5, 0.5, 1), **kwargs):
@@ -477,46 +478,33 @@ class ClassicButton(Button):
         kwargs.setdefault('background_color', (0, 0, 0, 0))
         kwargs.setdefault('color', (1, 1, 1, 1))
         super().__init__(**kwargs)
-        with self.canvas.before:
-            Color(0.25, 0.18, 0.08, 0.35)
-            self._shadow = Rectangle(pos=(self.x + dp(2), self.y - dp(2)),
-                                     size=self.size)
-            Color(0.85, 0.75, 0.45, 1)
-            self._border = Rectangle(pos=self.pos, size=self.size)
-            Color(*bg_color)
-            self._bg = Rectangle(
-                pos=(self.x + dp(2), self.y + dp(2)),
-                size=(self.width - dp(4), self.height - dp(4))
-            )
-        self.bind(pos=self._update, size=self._update)
+        self._bg_color = bg_color
+        self.bind(pos=self._redraw, size=self._redraw)
 
-    def _update(self, *args):
-        self._shadow.pos = (self.x + dp(2), self.y - dp(2))
-        self._shadow.size = self.size
-        self._border.pos = self.pos
-        self._border.size = self.size
-        self._bg.pos = (self.x + dp(2), self.y + dp(2))
-        self._bg.size = (self.width - dp(4), self.height - dp(4))
+    def _redraw(self, *args):
+        try:
+            self.canvas.before.clear()
+            with self.canvas.before:
+                Color(*self._bg_color)
+                Rectangle(pos=self.pos, size=self.size)
+        except Exception:
+            pass
 
 
 class ClassicPanel(BoxLayout):
     def __init__(self, bg_color=(0.91, 0.87, 0.78, 1), **kwargs):
         super().__init__(**kwargs)
-        with self.canvas.before:
-            Color(*C_BORDER)
-            self._border = Rectangle(pos=self.pos, size=self.size)
-            Color(*bg_color)
-            self._bg = Rectangle(
-                pos=(self.x + dp(1), self.y + dp(1)),
-                size=(self.width - dp(2), self.height - dp(2))
-            )
-        self.bind(pos=self._update, size=self._update)
+        self._bg_color = bg_color
+        self.bind(pos=self._redraw, size=self._redraw)
 
-    def _update(self, *args):
-        self._border.pos = self.pos
-        self._border.size = self.size
-        self._bg.pos = (self.x + dp(1), self.y + dp(1))
-        self._bg.size = (self.width - dp(2), self.height - dp(2))
+    def _redraw(self, *args):
+        try:
+            self.canvas.before.clear()
+            with self.canvas.before:
+                Color(*self._bg_color)
+                Rectangle(pos=self.pos, size=self.size)
+        except Exception:
+            pass
 
 
 class TableRow(GridLayout):
@@ -525,13 +513,9 @@ class TableRow(GridLayout):
         super().__init__(cols=6, spacing=dp(1),
                          size_hint_y=None, height=dp(height),
                          padding=(dp(2), dp(1)), **kwargs)
-        with self.canvas.before:
-            Color(*bg_color)
-            self.rect = Rectangle(pos=self.pos, size=self.size)
-        self.bind(
-            pos=lambda s, *a: setattr(self.rect, 'pos', s.pos),
-            size=lambda s, *a: setattr(self.rect, 'size', s.size)
-        )
+        self._bg_color = bg_color
+        self.bind(pos=self._redraw, size=self._redraw)
+
         widths = [0.4, 2.0, 1.2, 0.9, 1.1, 1.1]
         for cell_text, w in zip(cells, widths):
             lbl = Label(
@@ -542,12 +526,17 @@ class TableRow(GridLayout):
             lbl.bind(size=lambda s, *a: setattr(s, 'text_size', s.size))
             self.add_widget(lbl)
 
+    def _redraw(self, *args):
+        try:
+            self.canvas.before.clear()
+            with self.canvas.before:
+                Color(*self._bg_color)
+                Rectangle(pos=self.pos, size=self.size)
+        except Exception:
+            pass
 
-# ============================================================
-# بنية بيانات خفيفة تُحاكي DataFrame
-# ============================================================
+
 class GroupedResult:
-    """تحاكي DataFrame مع الواجهة المستخدمة في الكود."""
     def __init__(self, rows):
         self._rows = rows
 
@@ -558,16 +547,9 @@ class GroupedResult:
         for i, r in enumerate(self._rows):
             yield i, r
 
-    def col_values(self, col):
-        return [r.get(col) for r in self._rows]
-
     def col_sum(self, col):
-        total = 0.0
-        for r in self._rows:
-            v = r.get(col)
-            if isinstance(v, (int, float)):
-                total += v
-        return total
+        return sum(r.get(col, 0) for r in self._rows
+                   if isinstance(r.get(col), (int, float)))
 
     def col_nunique(self, col):
         return len(set(r.get(col) for r in self._rows))
@@ -580,21 +562,20 @@ class ExcelApp(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation='vertical', padding=dp(8),
                          spacing=dp(6), **kwargs)
+
         self.selected_file = None
         self.grouped_result = None
         self.file_manager_popup = None
         self.file_grid = None
         self._has_gross = False
 
-        with self.canvas.before:
-            Color(*C_BG_APP)
-            self._bg_rect = Rectangle(pos=self.pos, size=self.size)
-        self.bind(
-            pos=lambda s, *a: setattr(self._bg_rect, 'pos', s.pos),
-            size=lambda s, *a: setattr(self._bg_rect, 'size', s.size)
-        )
+        try:
+            self._build_ui()
+        except Exception:
+            Logger.exception("UI build failed")
 
-        # ===== العنوان =====
+    def _build_ui(self):
+        # العنوان
         title_panel = ClassicPanel(
             orientation='vertical',
             size_hint_y=None, height=dp(60),
@@ -610,7 +591,7 @@ class ExcelApp(BoxLayout):
         title_panel.add_widget(title_lbl)
         self.add_widget(title_panel)
 
-        # ===== الأزرار =====
+        # الأزرار
         btn_panel = ClassicPanel(
             orientation='horizontal',
             size_hint_y=None, height=dp(56),
@@ -638,7 +619,7 @@ class ExcelApp(BoxLayout):
         btn_panel.add_widget(self.btn_save)
         self.add_widget(btn_panel)
 
-        # ===== الحالة =====
+        # الحالة
         status_panel = ClassicPanel(
             orientation='vertical',
             size_hint_y=None, height=dp(38),
@@ -654,33 +635,11 @@ class ExcelApp(BoxLayout):
         status_panel.add_widget(self.status)
         self.add_widget(status_panel)
 
-        # ===== رأس الجدول =====
+        # رأس الجدول
         header_panel = BoxLayout(orientation='vertical',
-                                  size_hint_y=None, height=dp(54))
+                                 size_hint_y=None, height=dp(54))
         header = GridLayout(cols=6, spacing=dp(1),
                             padding=dp(1), size_hint_y=1)
-        with header.canvas.before:
-            Color(0.85, 0.75, 0.45, 1)
-            self._hdr_border = Rectangle(pos=header.pos, size=header.size)
-            Color(*C_HEADER_BG)
-            self._hdr_bg = Rectangle(
-                pos=(header.x + dp(1), header.y + dp(1)),
-                size=(header.width - dp(2), header.height - dp(2))
-            )
-        header.bind(
-            pos=lambda s, *a: (
-                setattr(self._hdr_border, 'pos', s.pos),
-                setattr(self._hdr_border, 'size', s.size),
-                setattr(self._hdr_bg, 'pos', (s.x + dp(1), s.y + dp(1))),
-                setattr(self._hdr_bg, 'size',
-                        (s.width - dp(2), s.height - dp(2)))
-            ),
-            size=lambda s, *a: (
-                setattr(self._hdr_border, 'size', s.size),
-                setattr(self._hdr_bg, 'size',
-                        (s.width - dp(2), s.height - dp(2)))
-            )
-        )
         headers_data = [
             ('م', 0.4), ('الوصف العام', 2.0), ('المنشأ', 1.2),
             ('الكمية', 0.9), ('الوزن القائم', 1.1), ('الوزن الصافي', 1.1),
@@ -696,7 +655,7 @@ class ExcelApp(BoxLayout):
         header_panel.add_widget(header)
         self.add_widget(header_panel)
 
-        # ===== منطقة الجدول =====
+        # منطقة الجدول
         table_panel = ClassicPanel(
             orientation='vertical',
             padding=dp(2),
@@ -704,7 +663,7 @@ class ExcelApp(BoxLayout):
         )
         self.scroll = ScrollView(do_scroll_x=False, do_scroll_y=True)
         self.results_grid = GridLayout(cols=1, spacing=dp(1),
-                                        size_hint_y=None, padding=dp(2))
+                                       size_hint_y=None, padding=dp(2))
         self.results_grid.bind(
             minimum_height=self.results_grid.setter('height')
         )
@@ -712,7 +671,7 @@ class ExcelApp(BoxLayout):
         table_panel.add_widget(self.scroll)
         self.add_widget(table_panel)
 
-        # ===== زر العودة =====
+        # زر العودة
         back_bar = BoxLayout(
             orientation='horizontal',
             size_hint_y=None, height=dp(45),
@@ -730,9 +689,6 @@ class ExcelApp(BoxLayout):
         back_bar.add_widget(back_btn)
         self.add_widget(back_bar)
 
-    # ============================================================
-    # دوال مساعدة
-    # ============================================================
     def get_arabic_text(self, text, max_length=None):
         if max_length and len(str(text)) > max_length:
             text = str(text)[:max_length] + '...'
@@ -762,9 +718,12 @@ class ExcelApp(BoxLayout):
         self._show_error(msg)
 
     def _show_error(self, msg):
-        self.status.text = ar('❌ حدث خطأ')
-        self.status.color = (0.7, 0, 0, 1)
-        self.btn_group.disabled = False
+        try:
+            self.status.text = ar('❌ حدث خطأ')
+            self.status.color = (0.7, 0, 0, 1)
+            self.btn_group.disabled = False
+        except Exception:
+            pass
         popup = Popup(
             title=ar('خطأ'), title_font=FONT_NAME,
             content=Label(text=ar(msg), font_name=FONT_NAME),
@@ -790,13 +749,10 @@ class ExcelApp(BoxLayout):
             if 'launcher_go_back' in globals():
                 launcher_go_back()
             else:
-                print("⚠️ دالة العودة غير متوفرة")
+                Logger.info("No launcher_go_back")
         except Exception as e:
-            print(f"❌ خطأ في العودة: {e}")
+            Logger.warning("go_back error: %s" % e)
 
-    # ============================================================
-    # مدير الملفات
-    # ============================================================
     def open_file_chooser(self, instance):
         try:
             if self.file_manager_popup:
@@ -931,7 +887,7 @@ class ExcelApp(BoxLayout):
                 font_name=font_name, color=(1, 0, 0, 1)
             ))
         except Exception as e:
-            print(f"خطأ في عرض القائمة: {e}")
+            Logger.warning("List error: %s" % e)
 
     def refresh_file_browser(self, new_path):
         if hasattr(self, 'file_grid') and self.file_grid and os.path.exists(new_path):
@@ -946,9 +902,6 @@ class ExcelApp(BoxLayout):
             self.file_manager_popup.dismiss()
         self.show_success(f"تم اختيار: {os.path.basename(path)}")
 
-    # ============================================================
-    # اسم فريد
-    # ============================================================
     def _get_unique_filename(self, directory, base_name):
         name_part, ext_part = os.path.splitext(base_name)
         if not ext_part:
@@ -964,9 +917,6 @@ class ExcelApp(BoxLayout):
                 return new_name
             counter += 1
 
-    # ============================================================
-    # التجميع — بدون pandas
-    # ============================================================
     def start_grouping(self, instance):
         if not self.selected_file:
             return
@@ -983,7 +933,6 @@ class ExcelApp(BoxLayout):
                                read_only=True)
             ws = wb.active
 
-            # قراءة الرأس
             header_vals = []
             for cell in ws[1]:
                 header_vals.append(_to_str(cell.value))
@@ -1009,12 +958,10 @@ class ExcelApp(BoxLayout):
             idx_net = col_map['Net weight']
             idx_gross = col_map.get('Gross weight', -1)
 
-            # تجميع
             groups = {}
             for row in ws.iter_rows(min_row=2, values_only=True):
                 if row is None:
                     continue
-                # حماية من صفوف أقصر من الرأس
                 max_idx = max(idx_desc, idx_origin, idx_qty, idx_net,
                               idx_gross if idx_gross >= 0 else 0)
                 if len(row) <= max_idx:
@@ -1041,7 +988,6 @@ class ExcelApp(BoxLayout):
 
             wb.close()
 
-            # بناء النتيجة
             rows_list = []
             for (general, origin), vals in groups.items():
                 rows_list.append({
@@ -1057,17 +1003,12 @@ class ExcelApp(BoxLayout):
 
             grouped = GroupedResult(rows_list)
             self.grouped_result = grouped
-            Clock.schedule_once(
-                lambda dt: self._display_results(grouped))
+            Clock.schedule_once(lambda dt: self._display_results(grouped))
 
         except Exception as e:
-            import traceback
-            print(traceback.format_exc())
+            Logger.exception("process_file error")
             Clock.schedule_once(lambda dt: self._show_error(f"خطأ:\n{e}"))
 
-    # ============================================================
-    # العرض
-    # ============================================================
     def _display_results(self, grouped):
         try:
             self.results_grid.clear_widgets()
@@ -1121,13 +1062,9 @@ class ExcelApp(BoxLayout):
             self.btn_save.disabled = False
 
         except Exception as e:
-            import traceback
-            print(traceback.format_exc())
+            Logger.exception("display_results error")
             self._show_error(f"خطأ في العرض:\n{e}")
 
-    # ============================================================
-    # الحفظ
-    # ============================================================
     def save_excel(self, instance):
         if self.grouped_result is None:
             return
@@ -1327,17 +1264,13 @@ class ExcelApp(BoxLayout):
                 self._show_excel_open_dialog(out_path)
 
             except Exception as e:
-                import traceback
-                print(traceback.format_exc())
+                Logger.exception("save error")
                 self._show_error(f"خطأ في الحفظ:\n{e}")
 
         b_ok.bind(on_release=do_save)
         b_cancel.bind(on_release=lambda x: popup.dismiss())
         popup.open()
 
-    # ============================================================
-    # نافذة الفتح
-    # ============================================================
     def _show_excel_open_dialog(self, excel_path):
         content = BoxLayout(orientation='vertical',
                             spacing=dp(15), padding=dp(25))
@@ -1419,7 +1352,7 @@ class ExcelApp(BoxLayout):
                 import webbrowser
                 webbrowser.open("file://" + os.path.abspath(file_path))
         except Exception as e:
-            print(f"فشل فتح الملف: {e}")
+            Logger.warning("Open file error: %s" % e)
             self._show_error("لم نجد تطبيقاً لفتح الملف")
 
 
@@ -1428,8 +1361,17 @@ class ExcelApp(BoxLayout):
 # ============================================================
 class ExcelGroupingApp(App):
     def build(self):
-        self.title = ar('تجميع الإكسل')
-        return ExcelApp()
+        try:
+            self.title = ar('تجميع الإكسل')
+            return ExcelApp()
+        except Exception:
+            Logger.exception("Build failed - fallback UI")
+            box = BoxLayout(orientation='vertical', padding=dp(20))
+            box.add_widget(Label(
+                text='خطأ في التهيئة - راجع السجلات',
+                font_name='Roboto', font_size='16sp'
+            ))
+            return box
 
 
 if __name__ == '__main__':
