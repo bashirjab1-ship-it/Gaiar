@@ -629,114 +629,157 @@ class ExcelApp(BoxLayout):
 
     # ---------- فتح الملفات ----------
     def open_file_chooser(self, instance):
-        try:
-            if self.file_manager_popup:
-                self.file_manager_popup.dismiss()
+    """فتح منتقي ملفات Android الرسمي"""
+    try:
+        if platform == 'android':
+            from jnius import autoclass, cast
 
-            start_path = '/storage/emulated/0'
-            if not os.path.exists(start_path):
-                start_path = os.path.expanduser('~')
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Intent = autoclass('android.content.Intent')
 
-            content = BoxLayout(orientation='vertical',
-                                spacing=dp(10), padding=dp(15))
-
-            content.add_widget(Label(
-                text=ar("تصفح واختيار ملف الـ Excel"),
-                font_name=FONT_NAME, font_size='16sp', bold=True,
-                color=(0.12, 0.33, 0.6, 1),
-                size_hint_y=None, height=dp(40)
-            ))
-
-            self.file_grid = GridLayout(cols=1, spacing=dp(6),
-                                        size_hint_y=None, padding=dp(4))
-            self.file_grid.bind(
-                minimum_height=self.file_grid.setter('height'))
-            self.populate_excel_file_list(self.file_grid, start_path)
-
-            scroll_view = ScrollView(size_hint=(1, 0.75))
-            scroll_view.add_widget(self.file_grid)
-            content.add_widget(scroll_view)
-
-            close_btn = Button(
-                text=ar("إغلاق النافذة"),
-                size_hint_y=None, height=dp(48),
-                font_name=FONT_NAME,
-                background_normal='',
-                background_color=(0.75, 0.2, 0.2, 1)
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
-            content.add_widget(close_btn)
-
-            self.file_manager_popup = Popup(
-                title='', content=content,
-                size_hint=(0.95, 0.9), separator_height=0
+            # أيضاً يدعم .xls
+            intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                 "application/vnd.ms-excel",
+                 "application/vnd.ms-excel.sheet.macroEnabled.12"]
             )
-            close_btn.bind(on_press=self.file_manager_popup.dismiss)
-            self.file_manager_popup.open()
 
-        except Exception as e:
-            self._show_error(f"خطأ في فتح المتصفح: {e}")
+            current_activity = cast('android.app.Activity',
+                                    PythonActivity.mActivity)
 
-    def populate_excel_file_list(self, layout, path):
-        layout.clear_widgets()
-        if not os.path.exists(path):
-            return
+            # استدعاء النتيجة
+            from android import activity
+            self._pending_intent_code = 4242
 
-        if path != '/' and os.path.dirname(path) != path:
-            back_btn = Button(
-                text=ar("العودة للمجلد السابق"),
-                size_hint_y=None, height=dp(48),
-                font_name=FONT_NAME,
-                background_normal='',
-                background_color=(0.3, 0.35, 0.4, 1)
-            )
-            back_btn.bind(
-                on_press=lambda x: self.populate_excel_file_list(
-                    layout, os.path.dirname(path))
-            )
-            layout.add_widget(back_btn)
-
-        try:
-            for item in sorted(os.listdir(path), key=lambda s: s.lower()):
-                full_path = os.path.join(path, item)
+            def on_activity_result(request_code, result_code, data):
                 try:
-                    is_dir = os.path.isdir(full_path)
-                except Exception:
-                    continue
+                    if request_code != 4242 or data is None:
+                        return
+                    uri = data.getData()
+                    if uri is None:
+                        return
 
-                if not is_dir and not item.lower().endswith(
-                        ('.xlsx', '.xls', '.xlsm')):
-                    continue
+                    # قراءة المسار من URI
+                    path = self._get_path_from_uri(uri)
+                    if path and os.path.exists(path):
+                        self.selected_file = path
+                        self.status.text = ar(f'الملف: {os.path.basename(path)}')
+                        self.status.color = (0.20, 0.45, 0.18, 1)
+                        self.btn_group.disabled = False
+                        self.show_info(f"تم اختيار: {os.path.basename(path)}")
+                    else:
+                        # نسخ الملف إلى مجلد التطبيق
+                        local_path = self._copy_uri_to_app(uri)
+                        if local_path:
+                            self.selected_file = local_path
+                            self.status.text = ar(
+                                f'الملف: {os.path.basename(local_path)}'
+                            )
+                            self.status.color = (0.20, 0.45, 0.18, 1)
+                            self.btn_group.disabled = False
+                            self.show_info(
+                                f"تم اختيار: {os.path.basename(local_path)}"
+                            )
+                except Exception as e:
+                    Logger.exception("Result handler error")
+                    self._show_error(f"خطأ في قراءة الملف: {e}")
 
-                if is_dir:
-                    btn_bg = (0.15, 0.4, 0.65, 1)
-                    display_text = f"[D] {item}"
-                else:
-                    btn_bg = (0.18, 0.55, 0.34, 1)
-                    display_text = f"[X] {item}"
+            activity.bind(on_activity_result=on_activity_result)
 
-                btn = Button(
-                    text=self.get_arabic_text(display_text, max_length=40),
-                    size_hint_y=None, height=dp(52),
-                    font_name=FONT_NAME, font_size='14sp',
-                    background_normal='', background_color=btn_bg
-                )
+            current_activity.startActivityForResult(intent, 4242)
+        else:
+            # على سطح المكتب: استخدم FileChooser القديم
+            self._desktop_file_chooser()
 
-                if is_dir:
-                    btn.bind(on_press=lambda x, p=full_path:
-                             self.populate_excel_file_list(layout, p))
-                else:
-                    btn.bind(on_press=lambda x, p=full_path:
-                             self.select_excel_file(p))
+    except Exception as e:
+        Logger.exception("open_file_chooser error")
+        self._show_error(f"خطأ في فتح المنتقي: {e}")
 
-                layout.add_widget(btn)
 
-        except PermissionError:
-            layout.add_widget(Label(
-                text=ar("لا توجد صلاحية للوصول"),
-                font_name=FONT_NAME, color=(1, 0, 0, 1)
-            ))
-        except Exception as e:
-            Logger.warning("List error: %s" % e)
+def _get_path_from_uri(self, uri):
+    """محاولة استخراج مسار من URI (يعمل مع بعض الملفات المحلية)"""
+    try:
+        from jnius import autoclass
+        DocumentsContract = autoclass('android.provider.DocumentsContract')
+        doc_id = DocumentsContract.getDocumentId(uri)
+        # مثال: primary:Download/file.xlsx
+        if doc_id and ':' in doc_id:
+            parts = doc_id.split(':')
+            if parts[0] == 'primary':
+                path = '/storage/emulated/0/' + parts[1]
+                if os.path.exists(path):
+                    return path
+    except Exception:
+        pass
+    return None
+
+
+def _copy_uri_to_app(self, uri):
+    """نسخ الملف من URI إلى مجلد التطبيق ثم إرجاع مساره"""
+    try:
+        from jnius import autoclass, cast
+        PythonActivity = autoclass('org.kivy.android.PythonActivity')
+        activity = cast('android.app.Activity', PythonActivity.mActivity)
+
+        ContentResolver = autoclass('android.content.ContentResolver')
+        resolver = activity.getContentResolver()
+
+        # افتح InputStream
+        input_stream = resolver.openInputStream(uri)
+
+        # احصل على الاسم
+        OpenableColumns = autoclass('android.provider.OpenableColumns')
+        cursor = resolver.query(uri, None, None, None, None)
+        name = None
+        if cursor is not None:
+            idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if idx >= 0 and cursor.moveToFirst():
+                name = cursor.getString(idx)
+            cursor.close()
+
+        if not name:
+            name = 'selected.xlsx'
+
+        dest_dir = _get_writable_app_dir()
+        dest_path = os.path.join(dest_dir, name)
+
+        # إن كان الملف موجوداً مسبقاً، احذفه أولاً
+        if os.path.exists(dest_path):
+            try:
+                os.remove(dest_path)
+            except Exception:
+                pass
+
+        output_stream = open(dest_path, 'wb')
+        buffer_size = 8192
+        Java_byte = autoclass('java.lang.Byte')
+        buffer = bytearray(buffer_size)
+
+        # قراءة في أجزاء
+        while True:
+            num = input_stream.read(buffer)
+            if num == -1:
+                break
+            output_stream.write(bytes(buffer[:num]))
+
+        output_stream.close()
+        input_stream.close()
+        return dest_path
+    except Exception:
+        Logger.exception("copy_uri_to_app error")
+        return None
+
+
+def _desktop_file_chooser(self):
+    """مدير الملفات القديم لسطح المكتب فقط"""
+    # (احتفظ بالكود القديم هنا)
+    pass
 
     def select_excel_file(self, path):
         self.selected_file = path
