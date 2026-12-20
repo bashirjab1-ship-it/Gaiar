@@ -6,7 +6,6 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,ttf
 version = 0.1
 
-# تثبيت إصدارات مستقرة (بدون pandas/numpy)
 requirements = python3==3.11.5,hostpython3==3.11.5,kivy==2.3.0,openpyxl,arabic-reshaper,python-bidi,plyer
 
 orientation = portrait
@@ -18,8 +17,9 @@ android.ndk_api = 24
 android.accept_sdk_license = True
 android.use_aapt2 = True
 android.archs = arm64-v8a
+android.build_tools_version = 34.0.0
+android.skip_update = True
 
-# فرع مستقر بدلاً من develop
 p4a.branch = master
 
 [buildozer]
