@@ -87,21 +87,44 @@ except Exception as e:
 # مسار الحفظ / القراءة
 # ============================================================
 def _get_writable_app_dir():
-    """استخدام مسار ثابت وموثوق"""
-    candidates = [
+    """استخدام مسار ثابت وموثوق مع اختبار الكتابة والرجوع الآمن"""
+    candidates = []
+    if platform == 'android':
+        try:
+            from android.storage import primary_external_storage_path
+            base = primary_external_storage_path()
+            candidates.append(os.path.join(base, 'Download', 'ExcelGrouping'))
+            candidates.append(os.path.join(base, 'ExcelGrouping'))
+        except Exception:
+            pass
+
+    candidates.extend([
+        '/storage/emulated/0/Download/ExcelGrouping',
         '/storage/emulated/0/ExcelGrouping',
         '/sdcard/ExcelGrouping',
-    ]
+    ])
+
     for d in candidates:
         try:
             os.makedirs(d, exist_ok=True)
+            test_file = os.path.join(d, '.write_test')
+            with open(test_file, 'w', encoding='utf-8') as f:
+                f.write('ok')
+            os.remove(test_file)
             return d
         except Exception:
             continue
-    # fallback
+
+    app = App.get_running_app()
+    if app and getattr(app, 'user_data_dir', None):
+        try:
+            os.makedirs(app.user_data_dir, exist_ok=True)
+            return app.user_data_dir
+        except Exception:
+            pass
+
     try:
-        d = os.path.dirname(os.path.abspath(__file__))
-        return d
+        return os.path.dirname(os.path.abspath(__file__))
     except Exception:
         return '/storage/emulated/0'
 
@@ -606,6 +629,42 @@ class ExcelApp(BoxLayout):
         )
         popup.open()
 
+    def _scan_file_android(self, path):
+        if platform != 'android' or not path:
+            return
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            MediaScannerConnection = autoclass('android.media.MediaScannerConnection')
+            context = PythonActivity.mActivity
+            MediaScannerConnection.scanFile(context, [path], None, None)
+        except Exception as e:
+            Logger.warning("MediaScanner failed: %s" % e)
+
+    def _save_workbook_with_fallback(self, wb, preferred_dir, fname):
+        candidate_dirs = [preferred_dir]
+        app = App.get_running_app()
+        if app and getattr(app, 'user_data_dir', None):
+            if app.user_data_dir not in candidate_dirs:
+                candidate_dirs.append(app.user_data_dir)
+
+        last_err = None
+        for d in candidate_dirs:
+            try:
+                os.makedirs(d, exist_ok=True)
+                unique_name = self._get_unique_filename(d, fname)
+                out_path = os.path.join(d, unique_name)
+                wb.save(out_path)
+                self._scan_file_android(out_path)
+                if os.path.exists(out_path):
+                    return out_path, unique_name, os.path.getsize(out_path)
+            except Exception as e:
+                last_err = e
+                Logger.warning("Save failed in %s: %s" % (d, e))
+                continue
+
+        raise last_err if last_err else RuntimeError("تعذر حفظ الملف")
+
     # ---------- فتح الملفات (من المجلد المخصص) ----------
     def open_file_chooser(self, instance):
         try:
@@ -626,13 +685,13 @@ class ExcelApp(BoxLayout):
         grid = GridLayout(cols=1, spacing=dp(4),
                           size_hint_y=None, padding=dp(4))
         grid.bind(minimum_height=grid.setter('height'))
-        
+
         try:
             if not os.path.exists(path):
                 os.makedirs(path, exist_ok=True)
             items = sorted(os.listdir(path))
             excel_files = [i for i in items if i.lower().endswith(('.xlsx', '.xls', '.xlsm'))]
-            
+
             if not excel_files:
                 grid.add_widget(Label(
                     text=ar('لا توجد ملفات Excel في هذا المجلد\nقم بنقل ملف الإكسل إلى:\n' + path),
@@ -644,11 +703,11 @@ class ExcelApp(BoxLayout):
                 for item in excel_files:
                     full = os.path.join(path, item)
                     btn = Button(
-            text=ar(item), size_hint_y=None, height=dp(52),
-            font_name=FONT_NAME,
-            background_normal='',
-            background_color=(0.18, 0.55, 0.34, 1)
-        )
+                        text=ar(item), size_hint_y=None, height=dp(52),
+                        font_name=FONT_NAME,
+                        background_normal='',
+                        background_color=(0.18, 0.55, 0.34, 1)
+                    )
                     btn.bind(on_press=lambda x, p=full: self.select_excel_file(p))
                     grid.add_widget(btn)
         except Exception as e:
@@ -657,7 +716,7 @@ class ExcelApp(BoxLayout):
         scroll = ScrollView()
         scroll.add_widget(grid)
         content.add_widget(scroll)
-        
+
         close_btn = Button(
             text=ar('إغلاق'), size_hint_y=None, height=dp(45),
             font_name=FONT_NAME,
@@ -665,7 +724,7 @@ class ExcelApp(BoxLayout):
             background_color=(0.75, 0.2, 0.2, 1)
         )
         content.add_widget(close_btn)
-        
+
         self.file_manager_popup = Popup(
             title='', content=content,
             size_hint=(0.92, 0.8), separator_height=0
@@ -928,8 +987,6 @@ class ExcelApp(BoxLayout):
                 fname = filename_input.text.strip() or _default_name
                 if not fname.lower().endswith('.xlsx'):
                     fname += '.xlsx'
-                fname = self._get_unique_filename(APP_DIR, fname)
-                out_path = os.path.join(APP_DIR, fname)
 
                 rows_data = []
                 grouped = self.grouped_result
@@ -1031,11 +1088,17 @@ class ExcelApp(BoxLayout):
                     else:
                         ws.row_dimensions[i].height = 24
                 ws.freeze_panes = 'A2'
-                wb.save(out_path)
 
-                self.status.text = ar(f'تم الحفظ: {fname}')
+                out_path, final_name, file_size = self._save_workbook_with_fallback(
+                    wb, APP_DIR, fname
+                )
+
+                self.status.text = ar(f'تم الحفظ: {final_name}')
                 self.status.color = (0.18, 0.55, 0.34, 1)
                 popup.dismiss()
+                self.show_info(
+                    f"تم الحفظ ({file_size} بايت)\nالمسار:\n{out_path}"
+                )
 
             except Exception as e:
                 Logger.exception("save error")
@@ -1052,6 +1115,15 @@ class ExcelApp(BoxLayout):
 class ExcelGroupingApp(App):
     def build(self):
         self.title = ar('تجميع الإكسل')
+        if platform == 'android':
+            try:
+                from android.permissions import request_permissions, Permission
+                request_permissions([
+                    Permission.READ_EXTERNAL_STORAGE,
+                    Permission.WRITE_EXTERNAL_STORAGE,
+                ])
+            except Exception as e:
+                Logger.warning("Permission request failed: %s" % e)
         try:
             return ExcelApp()
         except Exception:
