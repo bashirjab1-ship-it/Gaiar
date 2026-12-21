@@ -739,7 +739,6 @@ class ExcelApp(BoxLayout):
             from jnius import autoclass
 
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
-            DocumentsContract = autoclass('android.provider.DocumentsContract')
             OpenableColumns = autoclass('android.provider.OpenableColumns')
             context = PythonActivity.mActivity
             resolver = context.getContentResolver()
@@ -747,13 +746,16 @@ class ExcelApp(BoxLayout):
             display_name = 'imported.xlsx'
             cursor = None
             try:
-                cursor = resolver.query(uri, None, None, None, None)
+                projection = [OpenableColumns.DISPLAY_NAME]
+                cursor = resolver.query(uri, projection, None, None, None)
                 if cursor is not None and cursor.moveToFirst():
                     idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if idx >= 0:
                         val = cursor.getString(idx)
                         if val:
                             display_name = str(val)
+            except Exception as qe:
+                Logger.warning("SAF query warning: %s" % qe)
             finally:
                 if cursor is not None:
                     try:
@@ -761,6 +763,11 @@ class ExcelApp(BoxLayout):
                     except Exception:
                         pass
 
+            # تنظيف اسم الملف من أي مسارات أو رموز قد تسبب مشاكل
+            display_name = os.path.basename(display_name.replace('\\', '/'))
+            display_name = re.sub(r'[<>:"/\\|?*]', '_', display_name).strip()
+            if not display_name:
+                display_name = 'imported.xlsx'
             if not display_name.lower().endswith(('.xlsx', '.xls', '.xlsm')):
                 display_name += '.xlsx'
 
@@ -780,7 +787,7 @@ class ExcelApp(BoxLayout):
 
             try:
                 with open(local_path, 'wb') as out_f:
-                    buf = bytearray(65536)
+                    buf = bytearray(16384)
                     while True:
                         read_len = input_stream.read(buf)
                         if read_len is None or read_len < 0:
@@ -793,12 +800,15 @@ class ExcelApp(BoxLayout):
                 except Exception:
                     pass
 
+            if not os.path.exists(local_path) or os.path.getsize(local_path) == 0:
+                raise RuntimeError("الملف المنسوخ فارغ أو غير موجود")
+
             Clock.schedule_once(lambda dt: self.select_excel_file(local_path))
         except Exception as e:
             Logger.exception("SAF import failed")
-            Clock.schedule_once(
-                lambda dt: self._show_error(f"تعذر استيراد الملف:\n{e}")
-            )
+            err_msg = f"تعذر استيراد الملف من الذاكرة الخارجية:\n{e}"
+            Clock.schedule_once(lambda dt, m=err_msg: self._show_error(m))
+
 
     def _open_simple_chooser(self, path):
         content = BoxLayout(orientation='vertical',
