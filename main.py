@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """
 برنامج تجميع بيانات الإكسل — واجهة Kivy آمنة
-بدون منتقي معقد — يقرأ مباشرة من مجلد التطبيق
+يدعم منتقي الملفات الرسمي لأندرويد (SAF) مع خيار احتياطي للمجلد المحلي
 """
 
 import os
 os.environ['KIVY_NO_ARGS'] = '1'
 
 import re
+import shutil
 import threading
 
 from kivy.app import App
@@ -523,6 +524,8 @@ class ExcelApp(BoxLayout):
         self.file_manager_popup = None
         self.file_grid = None
         self._has_gross = False
+        self._saf_handler = None
+        self._last_saved_path = None
 
         # العنوان
         title_lbl = Label(
@@ -611,7 +614,7 @@ class ExcelApp(BoxLayout):
         popup = Popup(
             title=ar('معلومة'), title_font=FONT_NAME,
             content=Label(text=ar(msg), font_name=FONT_NAME),
-            size_hint=(0.8, 0.4)
+            size_hint=(0.85, 0.45)
         )
         popup.open()
 
@@ -625,7 +628,7 @@ class ExcelApp(BoxLayout):
         popup = Popup(
             title=ar('خطأ'), title_font=FONT_NAME,
             content=Label(text=ar(str(msg)), font_name=FONT_NAME),
-            size_hint=(0.85, 0.5)
+            size_hint=(0.88, 0.52)
         )
         popup.open()
 
@@ -665,14 +668,137 @@ class ExcelApp(BoxLayout):
 
         raise last_err if last_err else RuntimeError("تعذر حفظ الملف")
 
-    # ---------- فتح الملفات (من المجلد المخصص) ----------
+    # ---------- فتح الملفات (SAF أولاً ثم احتياطي المجلد) ----------
     def open_file_chooser(self, instance):
+        if platform == 'android':
+            if self._launch_android_saf_picker():
+                return
         try:
             folder = _get_writable_app_dir()
             self._open_simple_chooser(folder)
         except Exception as e:
             Logger.exception("open_file_chooser error")
             self._show_error(f"خطأ في فتح المجلد: {e}")
+
+    def _launch_android_saf_picker(self):
+        try:
+            from jnius import autoclass
+            from android import activity
+
+            Intent = autoclass('android.content.Intent')
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType('application/*')
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, [
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/vnd.ms-excel',
+                'application/vnd.ms-excel.sheet.macroEnabled.12',
+                'application/octet-stream',
+            ])
+
+            request_code = 9001
+
+            def _on_result(req_code, result_code, data):
+                if req_code != request_code:
+                    return
+                try:
+                    activity.unbind(on_activity_result=_on_result)
+                except Exception:
+                    pass
+                self._saf_handler = None
+
+                RESULT_OK = -1
+                if result_code != RESULT_OK or data is None:
+                    return
+
+                uri = data.getData()
+                if uri is None:
+                    Clock.schedule_once(
+                        lambda dt: self._show_error("لم يتم استلام رابط الملف من النظام")
+                    )
+                    return
+
+                threading.Thread(
+                    target=self._import_android_uri,
+                    args=(uri,),
+                    daemon=True
+                ).start()
+
+            self._saf_handler = _on_result
+            activity.bind(on_activity_result=_on_result)
+            PythonActivity.mActivity.startActivityForResult(intent, request_code)
+            return True
+        except Exception as e:
+            Logger.warning("SAF picker fallback to simple chooser: %s" % e)
+            return False
+
+    def _import_android_uri(self, uri):
+        try:
+            from jnius import autoclass
+
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            DocumentsContract = autoclass('android.provider.DocumentsContract')
+            OpenableColumns = autoclass('android.provider.OpenableColumns')
+            context = PythonActivity.mActivity
+            resolver = context.getContentResolver()
+
+            display_name = 'imported.xlsx'
+            cursor = None
+            try:
+                cursor = resolver.query(uri, None, None, None, None)
+                if cursor is not None and cursor.moveToFirst():
+                    idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if idx >= 0:
+                        val = cursor.getString(idx)
+                        if val:
+                            display_name = str(val)
+            finally:
+                if cursor is not None:
+                    try:
+                        cursor.close()
+                    except Exception:
+                        pass
+
+            if not display_name.lower().endswith(('.xlsx', '.xls', '.xlsm')):
+                display_name += '.xlsx'
+
+            app = App.get_running_app()
+            cache_dir = (
+                app.user_data_dir
+                if app and getattr(app, 'user_data_dir', None)
+                else _get_writable_app_dir()
+            )
+            import_dir = os.path.join(cache_dir, 'imported_excel')
+            os.makedirs(import_dir, exist_ok=True)
+            local_path = os.path.join(import_dir, display_name)
+
+            input_stream = resolver.openInputStream(uri)
+            if input_stream is None:
+                raise RuntimeError("تعذر فتح تيار القراءة للملف المختار")
+
+            try:
+                with open(local_path, 'wb') as out_f:
+                    buf = bytearray(65536)
+                    while True:
+                        read_len = input_stream.read(buf)
+                        if read_len is None or read_len < 0:
+                            break
+                        if read_len > 0:
+                            out_f.write(bytes(buf[:read_len]))
+            finally:
+                try:
+                    input_stream.close()
+                except Exception:
+                    pass
+
+            Clock.schedule_once(lambda dt: self.select_excel_file(local_path))
+        except Exception as e:
+            Logger.exception("SAF import failed")
+            Clock.schedule_once(
+                lambda dt: self._show_error(f"تعذر استيراد الملف:\n{e}")
+            )
 
     def _open_simple_chooser(self, path):
         content = BoxLayout(orientation='vertical',
@@ -712,6 +838,11 @@ class ExcelApp(BoxLayout):
                     grid.add_widget(btn)
         except Exception as e:
             Logger.warning("listdir error: %s" % e)
+            grid.add_widget(Label(
+                text=ar(f'تعذر قراءة المجلد:\n{e}'),
+                font_name=FONT_NAME, size_hint_y=None, height=dp(100),
+                halign='center', valign='middle'
+            ))
 
         scroll = ScrollView()
         scroll.add_widget(grid)
@@ -1092,6 +1223,7 @@ class ExcelApp(BoxLayout):
                 out_path, final_name, file_size = self._save_workbook_with_fallback(
                     wb, APP_DIR, fname
                 )
+                self._last_saved_path = out_path
 
                 self.status.text = ar(f'تم الحفظ: {final_name}')
                 self.status.color = (0.18, 0.55, 0.34, 1)
